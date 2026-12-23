@@ -4,224 +4,226 @@
 
 # SkyDrop
 
-**Envoie tes fichiers d'un appareil à l'autre, en direct sur ton Wi-Fi.**<br>
-Mac, Windows, iPhone et Android. Sans compte, sans cloud, sans câble.
+**Send files from one device to another, straight over your Wi-Fi.**<br>
+Mac, Windows, iPhone and Android. No account, no cloud, no cable.
 
-<img src="docs/ordinateur.png" width="860" alt="SkyDrop sur l'ordinateur : la liste des appareils, un envoi en cours et un colis reçu la nuit">
+<img src="docs/computer.png" width="860" alt="SkyDrop on a computer: the device list, a transfer in progress and a parcel received at night">
 
 </div>
 
-## En bref
+## At a glance
 
-- **Rapide** : les fichiers passent directement d'un appareil à l'autre, à la vitesse de ton réseau.
-- **Simple** : glisse un fichier ou un dossier sur la fenêtre, il part aussitôt et arrive dans Téléchargements.
-- **Une seule liaison** : un code à 6 chiffres la première fois, puis plus rien à faire.
-- **Rien à installer sur le téléphone** : une page web, servie par ton ordinateur.
-- **Les coupures ne gênent pas** : le transfert attend et reprend là où il en était.
-- **Le texte aussi** : copie un lien ou un texte, il arrive sur l'autre appareil sans jamais être affiché.
-- **Privé** : tout est chiffré et rien ne sort de ton réseau.
+- **Fast**: files go directly from one device to the other, at the speed of your network.
+- **Simple**: drop a file or a folder on the window. It leaves right away and lands in Downloads.
+- **Link once**: a 6-digit code the first time, then nothing more to do.
+- **Nothing to install on the phone**: it's a web page, served by your computer.
+- **Dropouts are fine**: the transfer waits, then picks up where it left off.
+- **Text too**: copy a link or some text, and it reaches the other device without ever being displayed.
+- **Private**: everything is encrypted and nothing leaves your network.
+
+SkyDrop speaks English and French, and follows your system's language.
 
 <div align="center">
-<img src="docs/envoi.gif" width="300" alt="Animation : l'avion prend le colis et s'envole">
+<img src="docs/sending.gif" width="300" alt="Animation: the plane picks up the parcel and flies away">
 </div>
 
-## Installer
+## Install
 
-| Appareil | Comment faire |
+| Device | How |
 | --- | --- |
-| **Windows** 10 ou 11 | Ouvre l’installateur (`…-setup.exe`) |
-| **Mac** (puce Apple, macOS 12 ou plus) | Glisse SkyDrop dans Applications |
-| **iPhone, iPad, Android** | Rien à installer, [une page suffit](#relier-un-téléphone) |
+| **Windows** 10 or 11 | Open the installer (`…-setup.exe`) |
+| **Mac** (Apple silicon, macOS 12 or later) | Drag SkyDrop into Applications |
+| **iPhone, iPad, Android** | Nothing to install, [a web page is all you need](#link-a-phone) |
 
-Au premier lancement, l'ordinateur pose une ou deux questions : tout est expliqué dans [En cas de souci](#en-cas-de-souci).
+The first time you open it, your computer asks a question or two. They are all explained in [Troubleshooting](#troubleshooting).
 
-## Relier deux ordinateurs
+## Link two computers
 
-1. Ouvre SkyDrop sur les deux ordinateurs, connectés au même réseau.
-2. Sur l'un des deux, tape le code affiché par l'autre.
+1. Open SkyDrop on both computers, connected to the same network.
+2. On either one, type the code shown by the other.
 
-C'est tout. Ils se retrouvent ensuite tout seuls à chaque ouverture. Les deux doivent avoir la même version de SkyDrop.
+That's it. From then on, they find each other every time. Both need the same version of SkyDrop.
 
-## Relier un téléphone
+## Link a phone
 
 <div align="center">
-<img src="docs/telephone.png" width="860" alt="La page SkyDrop sur un téléphone : le code, l'accueil, un envoi et un colis reçu">
+<img src="docs/phone.png" width="860" alt="The SkyDrop page on a phone: the code, the home screen, a transfer and a received parcel">
 </div>
 
-1. Connecte le téléphone au même Wi-Fi que l'ordinateur.
-2. Regarde l'adresse affichée dans SkyDrop, par exemple `192.168.1.20:47821`. Si un appareil est déjà relié, clique sur son nom en haut puis sur **Relier un appareil**.
-3. Ouvre cette adresse dans le navigateur du téléphone.
-4. Une [alerte de sécurité](#alerte-telephone) apparaît : c'est normal, continue.
-5. Tape le code à 6 chiffres, puis ajoute la page à tes favoris.
+1. Connect the phone to the same Wi-Fi as the computer.
+2. Find the address shown in SkyDrop, for example `192.168.1.20:47821`. If a device is already linked, click its name at the top, then **Link a device**.
+3. Open that address in the phone's browser.
+4. A [security warning](#phone-warning) appears. That's expected, continue.
+5. Type the 6-digit code, then add the page to your bookmarks.
 
-La page doit rester ouverte pendant un transfert. Chaque ordinateur a sa propre adresse : avec deux ordinateurs, garde un favori pour chacun.
+Keep the page open during a transfer. Each computer has its own address: with two computers, keep one bookmark for each.
 
-## Utiliser SkyDrop
+## Use SkyDrop
 
-**Envoyer.** Glisse des fichiers ou des dossiers sur la fenêtre. Sur le téléphone, touche le grand « + ».
+**Send.** Drop files or folders on the window. On the phone, tap the big “+”.
 
-**Choisir l'appareil.** Clique sur le nom en haut. La liste accueille 4 appareils, et sert aussi à en ajouter ou à en retirer.
+**Choose the device.** Click the name at the top. The list holds up to 4 devices, and is also where you add or remove them.
 
-**Recevoir.** Sur l'ordinateur, tout arrive dans Téléchargements ; clique sur le colis pour l'ouvrir. Sur le téléphone, touche le colis pour l'enregistrer : plusieurs fichiers arrivent ensemble, dans un `.zip`.
+**Receive.** On a computer, everything lands in Downloads; click the parcel to open it. On a phone, tap the parcel to save it: several files arrive together in a `.zip`.
 
-**Envoyer un texte.** Copie-le, puis clique sur la petite feuille en bas à droite (ou Cmd+V / Ctrl+V dans la fenêtre). De l'autre côté, un clic sur la feuille reçue le copie. Limite : 1 Mo.
+**Send text.** Copy it, then click the small sheet of paper at the bottom right (or press Cmd+V / Ctrl+V in the window). On the other side, one click on the received sheet copies it. The limit is 1 MB.
 
-**Un seul transfert à la fois.** C'est voulu : les autres appareils voient « Occupé » et leur tour vient juste après.
+**One transfer at a time.** This is by design: other devices see “Busy”, and their turn comes right after.
 
-**Si ça coupe.** Le transfert reprend tout seul. Si SkyDrop a été fermé sur l'ordinateur qui envoie, renvoie le même fichier : il continue où il en était, pendant 24 heures.
+**If the connection drops.** The transfer resumes by itself. If SkyDrop was closed on the sending computer, send the same file again within 24 hours: it continues where it left off.
 
-## En cas de souci
+## Troubleshooting
 
-<a id="alerte-telephone"></a>
+<a id="phone-warning"></a>
 
 <details>
-<summary><b>iPhone : « Cette connexion n'est pas privée »</b></summary>
+<summary><b>iPhone: “This Connection Is Not Private”</b></summary>
 
 <br>
 
-C'est normal. La connexion est chiffrée, mais la page vient de ton ordinateur et non d'un site connu : Safari ne peut pas vérifier son identité.
+This is expected. The connection is encrypted, but the page comes from your computer rather than a known website, so Safari can't verify its identity.
 
-Touche **Afficher les détails**, puis **visiter ce site web**, et confirme.
+Tap **Show Details**, then **visit this website**, and confirm.
 
-Fais-le chez toi, sur ton propre Wi-Fi.
+Do this at home, on your own Wi-Fi.
 </details>
 
 <details>
-<summary><b>Android : « Votre connexion n'est pas privée »</b></summary>
+<summary><b>Android: “Your connection is not private”</b></summary>
 
 <br>
 
-Même raison que sur iPhone. Dans Chrome, touche **Paramètres avancés**, puis **Continuer vers le site**.
+Same reason as on iPhone. In Chrome, tap **Advanced**, then **Proceed to** the address.
 </details>
 
 <details>
-<summary><b>iPhone : la page reste vide ou charge sans fin</b></summary>
+<summary><b>iPhone: the page stays blank or never finishes loading</b></summary>
 
 <br>
 
-- Utilise l'adresse en chiffres affichée par SkyDrop. Safari bloque la page sans rien dire si on l'ouvre par le nom de l'ordinateur (`….local`).
-- Vérifie que le téléphone est sur le même Wi-Fi, sans VPN ni réseau « invité ».
+- Use the numeric address shown by SkyDrop. Safari silently blocks the page when it is opened with the computer's name (`….local`).
+- Check that the phone is on the same Wi-Fi, without a VPN and not on a guest network.
 </details>
 
 <details>
-<summary><b>Le favori du téléphone ne marche plus</b></summary>
+<summary><b>The phone's bookmark no longer works</b></summary>
 
 <br>
 
-Ta box a peut-être donné une nouvelle adresse à l'ordinateur. Ouvre celle affichée dans SkyDrop, retape un code et refais le favori.
+Your router may have given the computer a new address. Open the one shown in SkyDrop, type a new code and save the bookmark again.
 
-Pour l'éviter, réserve l'adresse de l'ordinateur dans les réglages de ta box (souvent « bail DHCP statique »).
+To avoid this, reserve the computer's address in your router's settings (often called “static DHCP lease” or “address reservation”).
 </details>
 
 <details>
-<summary><b>Windows : écran bleu « Windows a protégé votre ordinateur »</b></summary>
+<summary><b>Windows: blue “Windows protected your PC” screen</b></summary>
 
 <br>
 
-SkyDrop n'est pas signé par un certificat payant. Clique sur **Informations complémentaires**, puis **Exécuter quand même**.
+SkyDrop isn't signed with a paid certificate. Click **More info**, then **Run anyway**.
 </details>
 
 <details>
-<summary><b>Windows : le pare-feu demande une autorisation</b></summary>
+<summary><b>Windows: the firewall asks for permission</b></summary>
 
 <br>
 
-Coche **Réseaux privés**, puis **Autoriser l'accès**. Sans cela, les autres appareils ne peuvent pas joindre le PC.
+Tick **Private networks**, then click **Allow access**. Without it, other devices can't reach the PC.
 
-Vérifie aussi que ton réseau est bien **privé** : Paramètres → Réseau et Internet → ta connexion → Type de profil réseau.
+Also check that your network is set to **private**: Settings → Network & internet → your connection → Network profile type.
 
-Si la fenêtre n'est pas apparue ou a été refusée : Sécurité Windows → Pare-feu et protection du réseau → Autoriser une application via le pare-feu → SkyDrop → Privé.
+If the window never appeared, or was refused: Windows Security → Firewall & network protection → Allow an app through firewall → SkyDrop → Private.
 </details>
 
 <details>
-<summary><b>Mac : macOS refuse d'ouvrir SkyDrop</b></summary>
+<summary><b>Mac: macOS refuses to open SkyDrop</b></summary>
 
 <br>
 
-Cela n'arrive qu'avec une version téléchargée, car SkyDrop n'est pas signé par un certificat payant.
+This only happens with a downloaded copy, because SkyDrop isn't signed with a paid certificate.
 
-Essaie de l'ouvrir une fois, puis va dans Réglages Système → Confidentialité et sécurité → **Ouvrir quand même**.
+Try to open it once, then go to System Settings → Privacy & Security → **Open Anyway**.
 </details>
 
 <details>
-<summary><b>Mac : les autorisations à accepter</b></summary>
+<summary><b>Mac: permissions to accept</b></summary>
 
 <br>
 
-macOS peut demander l'accès au **réseau local** et au dossier **Téléchargements** : accepte les deux. SkyDrop n'est prêt qu'une fois la réponse donnée.
+macOS may ask for access to the **local network** and to the **Downloads** folder: accept both. SkyDrop is only ready once you have answered.
 
-Pour revenir dessus : Réglages Système → Confidentialité et sécurité → Réseau local, ou Fichiers et dossiers.
+To change this later: System Settings → Privacy & Security → Local Network, or Files & Folders.
 
-Si le coupe-feu du Mac est activé : Réglages Système → Réseau → Coupe-feu → Options → ajoute SkyDrop avec « Autoriser les connexions entrantes ».
+If the Mac's firewall is on: System Settings → Network → Firewall → Options → add SkyDrop with “Allow incoming connections”.
 </details>
 
 <details>
-<summary><b>Les deux ordinateurs ne se trouvent pas</b></summary>
+<summary><b>The two computers can't find each other</b></summary>
 
 <br>
 
-- Vérifie qu'ils sont sur le même réseau. Un VPN ou un Wi-Fi « invité » empêche souvent la détection.
-- Clique sur **Saisir l'adresse IP** et tape celle affichée sous le code de l'autre ordinateur.
-- Vérifie que les deux ont la même version.
+- Check that they are on the same network. A VPN or a guest Wi-Fi often prevents detection.
+- Click **Enter the IP address** and type the one shown under the other computer's code.
+- Check that both have the same version.
 </details>
 
-## Sécurité
+## Security
 
-**Entre deux ordinateurs**
-- Connexion TLS 1.3. Chaque ordinateur n'accepte que le certificat de l'autre, retenu lors de la liaison.
-- La liaison utilise SPAKE2 avec le code à 6 chiffres. Trois erreurs détruisent le code. La bibliothèque `spake2` n'a pas eu d'audit indépendant ; elle ne sert que pendant la liaison.
-- Chaque fichier est vérifié avec BLAKE3 avant d'apparaître dans Téléchargements. Rien n'est jamais écrasé.
+**Between two computers**
+- TLS 1.3 connection. Each computer accepts only the other's certificate, remembered when they were linked.
+- Linking uses SPAKE2 with the 6-digit code. Three mistakes destroy the code. The `spake2` library has not been independently audited; it is only used while linking.
+- Every file is verified with BLAKE3 before it appears in Downloads. Nothing is ever overwritten.
 
-**Avec un téléphone**
-- Connexion TLS 1.3 aussi, et seul un téléphone relié avec un code peut échanger.
-- Un cran en dessous, pourtant : le navigateur ne peut pas prouver qu'il parle bien à ton ordinateur, d'où l'alerte. Sur un Wi-Fi partagé (hôtel, café), une attaque ciblée est possible : évite d'y envoyer des mots de passe.
+**With a phone**
+- Also TLS 1.3, and only a phone linked with a code can exchange anything.
+- It is one step below, though: the browser can't prove that it is really talking to your computer, hence the warning. On a shared Wi-Fi (hotel, café), a targeted attack is possible, so avoid sending passwords there.
 
-**Les textes**
-- Ils ne sont ni affichés, ni écrits sur le disque, et un nouveau remplace le précédent.
-- Sur Mac et Windows, ils sont marqués confidentiels pour que les historiques de presse-papiers les ignorent. Un navigateur ne le permet pas : sur téléphone, le texte reste dans le presse-papiers.
+**Text**
+- It is never displayed or written to disk, and a new text replaces the previous one.
+- On Mac and Windows, it is marked confidential so that clipboard histories ignore it. A browser can't do that: on a phone, the text stays in the clipboard.
 
-SkyDrop utilise les ports **TCP 47820** (ordinateurs) et **47821** (téléphones), et se fait connaître par mDNS (**UDP 5353**).
+SkyDrop uses ports **TCP 47820** (computers) and **47821** (phones), and announces itself over mDNS (**UDP 5353**).
 
-## Pour les curieux
+## Under the hood
 
-SkyDrop est fait avec [Tauri 2](https://tauri.app), Rust et [Svelte](https://svelte.dev).
+SkyDrop is built with [Tauri 2](https://tauri.app), Rust and [Svelte](https://svelte.dev). Code comments are in French.
 
-| Dossier | Contenu |
+| Folder | Contents |
 | --- | --- |
-| `core/` | Réseau, fichiers, liaison et page du téléphone |
-| `src-tauri/` | L'app de bureau |
-| `src/` | L'interface de l'ordinateur et celle du téléphone |
+| `core/` | Network, files, linking and the phone page's server |
+| `src-tauri/` | The desktop app |
+| `src/` | The interface, for computers and phones |
 
 <details>
-<summary><b>Compiler SkyDrop</b></summary>
+<summary><b>Build SkyDrop</b></summary>
 
 <br>
 
-Il faut [Rust](https://rustup.rs), [Node.js](https://nodejs.org) (version LTS) et :
-- sur Mac, les outils Apple : `xcode-select --install`
-- sur Windows, les [outils Visual Studio](https://visualstudio.microsoft.com/fr/visual-cpp-build-tools/), en cochant « Développement Desktop en C++ »
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) (LTS) and:
+- on Mac, Apple's tools: `xcode-select --install`
+- on Windows, the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), with “Desktop development with C++” ticked
 
 ```bash
 npm install
 npm run app:build
 ```
 
-Le résultat est dans `target/release/bundle/`. Sur Windows, passe par l'installateur : les notifications ne s'affichent correctement que pour une app installée.
+The result is in `target/release/bundle/`. On Windows, use the installer: notifications only display properly for an installed app.
 
-GitHub fabrique aussi l'installateur Windows à chaque envoi de code : onglet **Actions** → dernière exécution réussie → **Artifacts** → `SkyDrop-Windows`. Pour la version Mac : **Actions** → **Compiler** → **Run workflow**.
+GitHub also builds the Windows installer on every push: **Actions** tab → latest successful run → **Artifacts** → `SkyDrop-Windows`. For the Mac version: **Actions** → **Build** → **Run workflow**.
 </details>
 
 <details>
-<summary><b>Développer et tester</b></summary>
+<summary><b>Develop and test</b></summary>
 
 <br>
 
-| Commande | Effet |
+| Command | What it does |
 | --- | --- |
-| `npm run app` | Lance l'app en développement |
-| `npm run dev` puis `/demo.html` | L'interface seule, avec de faux appareils |
-| `cargo test -p skydrop-core` | Liaison, transferts, coupures, téléphone |
-| `cargo test --release -p skydrop-core --test big -- --ignored --nocapture` | Fichier de 4,5 Go |
-| `cargo run --release -p skydrop-core --example peer -- <dossier> [<adresse> <code>]` | Un second « ordinateur » dans le terminal |
+| `npm run app` | Runs the app in development |
+| `npm run dev`, then `/demo.html?en` | The interface alone, with fake devices |
+| `cargo test -p skydrop-core` | Linking, transfers, dropouts, phone |
+| `cargo test --release -p skydrop-core --test big -- --ignored --nocapture` | A 4.5 GB file |
+| `cargo run --release -p skydrop-core --example peer -- <folder> [<address> <code>]` | A second “computer” in the terminal |
 
 </details>

@@ -7,7 +7,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode, body::Incoming};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
-use skydrop_core::{Direction, Error, Phase};
+use skydrop_core::{Direction, Error, Lang, Phase};
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -90,7 +90,7 @@ impl Phone {
             .method(method)
             .uri(path)
             .header("host", "skydrop.local")
-            .header("x-skydrop", "1")
+            .header("x-skydrop", "fr")
             .header("cookie", format!("autre=1; skydrop={}", self.pass.lock().unwrap()))
             .body(Full::new(body.into()))
             .unwrap()
@@ -236,7 +236,7 @@ async fn presence_du_telephone() {
     // Page fermée : on le dit, au lieu d'attendre pour rien.
     let mut mac = mac;
     mac.send(vec![mac.file("x", b"x")]);
-    assert_eq!(mac.finished().await.error, Some(Error::PageClosed("iPhone".into()).to_string()));
+    assert_eq!(mac.finished().await.error, Some(Error::PageClosed("iPhone".into())));
     assert_eq!(mac.engine.send_text("x").await, Err(Error::PageClosed("iPhone".into())));
 }
 
@@ -276,7 +276,7 @@ async fn envoi_du_telephone_coupe_puis_repris() {
     {
         let mut tls = phone.connect().await;
         let head = format!(
-            "PUT /api/envoi?id={id}&fichier=0&position={} HTTP/1.1\r\nhost: x\r\nx-skydrop: 1\r\ncookie: skydrop={}\r\ncontent-length: {}\r\n\r\n",
+            "PUT /api/envoi?id={id}&fichier=0&position={} HTTP/1.1\r\nhost: x\r\nx-skydrop: fr\r\ncookie: skydrop={}\r\ncontent-length: {}\r\n\r\n",
             2 * MO, phone.pass.lock().unwrap(), 4 * MO
         );
         tls.write_all(head.as_bytes()).await.unwrap();
@@ -325,7 +325,15 @@ async fn annuler_un_envoi_du_telephone() {
         assert_eq!(phone.put(id, 0, 50, &[7; 50]).await.0, StatusCode::GONE);
         // Annulé pour de bon : la page ne peut pas le relancer sans le vouloir.
         assert_eq!(phone.announce(&key, &[("a", 100)]).await.0, StatusCode::GONE);
-        assert_eq!(phone.state(None).await["transfer"]["phase"], "failed");
+        let state = phone.state(None).await;
+        assert_eq!(state["transfer"]["phase"], "failed");
+        // Raconté du point de vue du téléphone, et dans sa langue.
+        let why = if from_phone { Error::Cancelled } else { Error::PeerCancelled };
+        assert_eq!(state["error"], why.text(Lang::Fr));
+        let mut r = phone.request("GET", "/api/etat", "");
+        r.headers_mut().insert("x-skydrop", "de-CH".parse().unwrap());
+        let r = phone.open(r).await.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(serde_json::from_slice::<Value>(&r).unwrap()["error"], why.text(Lang::En));
         assert_eq!(mac.engine.snapshot().busy, None);
     }
     mac.assert_nothing_left();

@@ -1,5 +1,6 @@
 <script lang="ts">
   // La première visite : le code affiché sur l'ordinateur, une seule fois.
+  import { txt } from "./lang";
   import { kind, Refusal, remote } from "./remote";
 
   let { onpaired }: { onpaired: () => void } = $props();
@@ -18,7 +19,7 @@
       await remote.pair(code, kind());
       onpaired();
     } catch (e) {
-      error = e instanceof Refusal ? e.message : "L’ordinateur ne répond pas.";
+      error = e instanceof Refusal ? e.message : txt.noAnswer;
       code = "";
     } finally {
       busy = false;
@@ -27,8 +28,8 @@
 </script>
 
 <main>
-  <h1>Relie ce téléphone</h1>
-  <p>Tape le code affiché sur ton ordinateur.<br />Une seule fois.</p>
+  <h1>{txt.linkPhone}</h1>
+  <p>{txt.typeCode}<br />{txt.onlyOnce}</p>
   <label class={{ focused, busy }}>
     {#each { length: 6 } as _, i (i)}
       <b class={{ next: i === code.length, gap: i === 3 }}>{code[i] ?? ""}</b>
@@ -43,10 +44,10 @@
       autocomplete="off"
       maxlength="7"
       disabled={busy}
-      aria-label="Code à 6 chiffres"
+      aria-label={txt.sixDigits}
     />
   </label>
-  <p class={{ error }} role="status">{error || "Ajoute ensuite cette page à tes favoris."}</p>
+  <p class={{ error }} role="status">{error || txt.bookmark}</p>
 </main>
 
 <style>

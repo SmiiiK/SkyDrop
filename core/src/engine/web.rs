@@ -5,6 +5,7 @@
 
 use super::phone::{Announce, Pull};
 use super::*;
+use crate::lang::Lang;
 use crate::web_tls;
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
@@ -40,18 +41,18 @@ fn json(value: &impl Serialize) -> Answer {
     full(StatusCode::OK, "application/json", serde_json::to_vec(value).expect("sérialisable"))
 }
 
-fn failure(e: &Error) -> Answer {
+fn failure(e: &Error, lang: Lang) -> Answer {
     let status = match e {
         Error::NotPaired => StatusCode::UNAUTHORIZED,
         Error::Busy(_) => StatusCode::CONFLICT,
         Error::Cancelled | Error::PeerCancelled => StatusCode::GONE,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
-    full(status, "text/plain; charset=utf-8", e.to_string())
+    full(status, "text/plain; charset=utf-8", e.text(lang))
 }
 
-fn answer(result: Result<Answer>) -> Answer {
-    result.unwrap_or_else(|e| failure(&e))
+fn answer(result: Result<Answer>, lang: Lang) -> Answer {
+    result.unwrap_or_else(|e| failure(&e, lang))
 }
 
 /// Ce que la page affiche.
@@ -62,6 +63,8 @@ struct View {
     /// Autre appareil avec qui un transfert est en cours.
     busy: Option<String>,
     transfer: Option<Transfer>,
+    /// Pourquoi il a échoué, vu du téléphone et dans sa langue.
+    error: Option<String>,
     /// Adresse du colis à prendre.
     parcel: Option<String>,
     note: Option<u64>,
@@ -170,15 +173,16 @@ impl Engine {
             return if method == Method::GET { self.serve_page(&path, &request, device.is_some()) } else { missing() };
         };
         // Un autre site ne peut pas ajouter cet en-tête : il ne peut donc rien demander.
-        if !request.headers().contains_key("x-skydrop") {
+        // Il dit aussi la langue du téléphone.
+        let Some(lang) = request.headers().get("x-skydrop").map(|v| Lang::of(v.to_str().unwrap_or_default())) else {
             return missing();
-        }
+        };
         let api = api.to_owned();
         match (method, api.as_str(), device) {
-            (Method::POST, "relier", _) => answer(self.web_pair(request).await),
-            (_, _, None) => failure(&Error::NotPaired),
-            (Method::GET, "etat", Some(d)) => self.web_state(&request, &d).await,
-            (method, api, Some(d)) => answer(self.web_api(request, method, api, &d).await),
+            (Method::POST, "relier", _) => answer(self.web_pair(request).await, lang),
+            (_, _, None) => failure(&Error::NotPaired, lang),
+            (Method::GET, "etat", Some(d)) => self.web_state(&request, &d, lang).await,
+            (method, api, Some(d)) => answer(self.web_api(request, method, api, &d).await, lang),
         }
     }
 
@@ -254,7 +258,7 @@ impl Engine {
         Ok(r)
     }
 
-    async fn web_state(&self, request: &HttpRequest<Received>, d: &Device) -> Answer {
+    async fn web_state(&self, request: &HttpRequest<Received>, d: &Device, lang: Lang) -> Answer {
         let _poll = self.poll(d);
         let known = query(request, "version").and_then(|v| v.parse::<u64>().ok());
         let mut pulse = self.0.pulse.subscribe();
@@ -268,16 +272,18 @@ impl Engine {
         .await;
         // Relu ici : l'appareil a pu être retiré de la liste entre-temps.
         if self.device(&d.id).is_err() {
-            return failure(&Error::NotPaired);
+            return failure(&Error::NotPaired, lang);
         }
         let version = *pulse.borrow();
         let s = lock(&self.0.state);
         let phone = s.phones.get(&d.id);
+        let last = phone.and_then(|p| p.last.as_ref());
         json(&View {
             version,
             computer: self.0.cfg.name.clone(),
             busy: self.0.runway.holder().filter(|h| h.device != d.id).map(|h| h.name),
-            transfer: phone.and_then(|p| p.last.clone()),
+            transfer: last.cloned(),
+            error: last.and_then(|t| t.error.clone()).map(|e| e.mirrored().text(lang)),
             parcel: s.shelf.as_ref().filter(|p| p.device == d.id).map(|p| format!("/colis/{}", p.token)),
             note: phone.and_then(|p| p.note.as_ref()).map(|n| n.0),
         })

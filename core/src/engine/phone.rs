@@ -4,6 +4,7 @@
 //! les mêmes noms sans écrasement. Seul le transport change.
 
 use super::*;
+use crate::lang::Lang;
 use crate::names;
 use crate::wire::{Entry, EntryKind};
 use bytes::Bytes;
@@ -375,7 +376,7 @@ impl Engine {
             .collect();
         let label = match &entries[..] {
             [one] => one.path[0].clone(),
-            many => format!("{} éléments", many.len()),
+            many => Lang::current().items(many.len()),
         };
         let offer = Offer {
             label: clean_name(&label),

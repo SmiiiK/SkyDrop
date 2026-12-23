@@ -1,5 +1,6 @@
 <script lang="ts">
   // Coller du texte ici, le copier là-bas.
+  import { txt } from "./lang";
   import { onMount } from "svelte";
   import type { Note } from "./transfer";
   import { CARD, Paper, type PaperParts } from "./paper";
@@ -62,7 +63,7 @@
     }
     await flown;
     sending = false;
-    say(why || "Texte envoyé", why !== "");
+    say(why || txt.textSent, why !== "");
   }
 
   function say(text: string | null, error = false) {
@@ -121,22 +122,22 @@
 
 {#if note && card !== "hidden"}
   <div class={["card", card]} style="left:{CARD.x}px;top:{CARD.y}px;width:{CARD.w}px;height:{CARD.h}px">
-    <button class="text" onclick={copy} aria-label="Copier le texte reçu">
-      <span class="title">Texte reçu</span>
+    <button class="text" onclick={copy} aria-label={txt.copyReceived}>
+      <span class="title">{txt.textReceived}</span>
       <!-- Toujours les mêmes traits : le vrai texte peut être un mot de passe. -->
       <svg class="hidden-text" viewBox="0 0 216 48" aria-hidden="true"><path d="M3 6H205M3 24H180M3 42H112" /></svg>
       <span class="action">
         {#if card === "open" || card === "dropped"}
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6.500" width="9.500" height="11" rx="2.500" /><path d="M13 3.500H6A2.500 2.500 0 0 0 3.500 6V13.500" /></svg>
-          Copier
+          {txt.copy}
         {:else}
           <svg class="tick" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500L8.300 15L16.500 5.500" /></svg>
-          Copié
+          {txt.copied}
         {/if}
       </span>
     </button>
     {#if card === "open"}
-      <button class="close" onclick={discard} aria-label="Jeter ce texte">
+      <button class="close" onclick={discard} aria-label={txt.discard}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6L14 14M14 6L6 14" /></svg>
       </button>
     {/if}
@@ -147,8 +148,8 @@
 
 {#if online || message}
   <div class="corner">
-    <span class={["tip", { shown: message, error: message?.error }]} role="status">{message?.text ?? "Coller un texte"}</span>
-    <button class={["send", { sending }]} onclick={send} disabled={!online} aria-label="Coller et envoyer un texte">
+    <span class={["tip", { shown: message, error: message?.error }]} role="status">{message?.text ?? txt.pasteText}</span>
+    <button class={["send", { sending }]} onclick={send} disabled={!online} aria-label={txt.pasteAndSend}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M6 3.500H14.500L18.500 7.500V20.500H6Z" />
         <path d="M14.500 3.500V7.500H18.500M9 11.500H15.500M9 15H13.500" />

@@ -50,7 +50,7 @@ async fn seul_l_ordinateur_relie_peut_envoyer() {
     a.forget();
     b.send(vec![b.file("x.txt", b"x")]);
     let t = b.finished().await;
-    assert_eq!(t.error, Some(Error::NotPaired.to_string()));
+    assert_eq!(t.error, Some(Error::NotPaired));
     // Même règle pour un texte.
     assert!(intruder.engine.send_text("coucou").await.is_err());
     assert_eq!(b.engine.send_text("coucou").await, Err(Error::NotPaired));
@@ -83,5 +83,5 @@ async fn hors_ligne() {
     // Port fermé : personne ne répond.
     a.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
     a.send(vec![a.file("x", b"x")]);
-    assert_eq!(a.finished().await.error, Some(Error::Offline.to_string()));
+    assert_eq!(a.finished().await.error, Some(Error::Offline));
 }

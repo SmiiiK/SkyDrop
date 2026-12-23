@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { txt } from "./lang";
   import type { api as Api, Snapshot } from "./api";
 
   let { snap, api }: { snap: Snapshot; api: typeof Api } = $props();
@@ -40,37 +41,37 @@
 </script>
 
 <main>
-  <h1>Relie {first ? "tes appareils" : "un appareil"}</h1>
-  <p>Une seule fois, avec un code. Ensuite, c’est automatique.</p>
+  <h1>{first ? txt.linkFirst : txt.linkAnother}</h1>
+  <p>{txt.once}</p>
 
   <section>
-    <h2>Le code de cet ordinateur</h2>
+    <h2>{txt.thisCode}</h2>
     {#if snap.code}
       <output>{snap.code.slice(0, 3)} {snap.code.slice(3)}</output>
     {:else}
-      <button class="pill" onclick={() => api.pairing(true)}>Afficher un nouveau code</button>
+      <button class="pill" onclick={() => api.pairing(true)}>{txt.newCode}</button>
     {/if}
     <dl>
-      <dt>Ordinateur</dt>
+      <dt>{txt.computer}</dt>
       <dd>
-        Tape-le dans SkyDrop{#if manual && snap.addresses.length}<br /><small>Adresse IP : {snap.addresses.join(" ou ")}</small>{/if}
+        {txt.typeIt}{#if manual && snap.addresses.length}<br /><small>{txt.ip} {snap.addresses.join(txt.or)}</small>{/if}
       </dd>
       {#if snap.web.length}
-        <dt>Téléphone</dt>
+        <dt>{txt.phone}</dt>
         <dd>
-          Ouvre <b>{snap.web[0]}</b> dans le navigateur
-          {#if snap.web.length > 1}<br /><small>ou {snap.web.slice(1).join(" ou ")}</small>{/if}
+          {txt.open} <b>{snap.web[0]}</b> {txt.inBrowser}
+          {#if snap.web.length > 1}<br /><small>{txt.or.trim()} {snap.web.slice(1).join(txt.or)}</small>{/if}
         </dd>
       {/if}
     </dl>
   </section>
 
   <section>
-    <h2>Ou tape le code de l’autre ordinateur</h2>
+    <h2>{txt.otherCode}</h2>
     {#if manual}
-      <input class="ip" bind:value={address} placeholder="Adresse IP, ex. 192.168.1.20" aria-label="Adresse IP de l’autre ordinateur" />
+      <input class="ip" bind:value={address} placeholder={txt.ipExample} aria-label={txt.otherIp} />
     {:else if snap.nearby.length > 1}
-      <div class="list" role="radiogroup" aria-label="Ordinateurs trouvés">
+      <div class="list" role="radiogroup" aria-label={txt.found}>
         {#each snap.nearby as n (n.id)}
           <button role="radio" aria-checked={target === n.id} class={{ on: target === n.id }} onclick={() => (chosen = n.id)}>{n.name}</button>
         {/each}
@@ -78,21 +79,21 @@
     {:else if targetName}
       <span class="found">{targetName}</span>
     {:else}
-      <span class="search">Recherche… Ouvre SkyDrop sur l’autre ordinateur.</span>
+      <span class="search">{txt.searching}</span>
     {/if}
 
     {#if manual || target}
       <form onsubmit={submit}>
-        <input class="code" bind:value={code} oninput={typed} inputmode="numeric" maxlength="7" placeholder="000 000" aria-label="Code à 6 chiffres" disabled={busy} />
-        <button class="pill go" disabled={!ready || busy}>{busy ? "…" : "Relier"}</button>
+        <input class="code" bind:value={code} oninput={typed} inputmode="numeric" maxlength="7" placeholder="000 000" aria-label={txt.sixDigits} disabled={busy} />
+        <button class="pill go" disabled={!ready || busy}>{busy ? "…" : txt.link}</button>
       </form>
     {/if}
     {#if error}<span class="error" role="alert">{error}</span>{/if}
     <button class="link" onclick={() => ((manual = !manual), (error = ""))}>
-      {manual ? "Chercher automatiquement" : "Saisir l’adresse IP"}
+      {manual ? txt.searchAuto : txt.enterIp}
     </button>
   </section>
-  {#if !first}<button class="link" onclick={() => api.pairing(false)}>Retour</button>{/if}
+  {#if !first}<button class="link" onclick={() => api.pairing(false)}>{txt.back}</button>{/if}
 </main>
 
 <style>

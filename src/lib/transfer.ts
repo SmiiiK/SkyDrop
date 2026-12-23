@@ -1,4 +1,5 @@
 // Ce qui est commun à la fenêtre de l'ordinateur et à la page du téléphone.
+import { lang, txt } from "./lang";
 
 export type Transfer = {
   id: number;
@@ -21,12 +22,13 @@ export type Transfer = {
 /** Un texte reçu. Son contenu ne vient jamais dans la fenêtre : il peut être secret. */
 export type Note = { id: number };
 
-const number = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
+export const title = (t: Transfer) => (t.items > 1 ? txt.items(t.items) : t.label);
 
 /** En mégabits par seconde, comme Speedtest : 1 octet = 8 bits. */
 export function speed(bytesPerSecond: number): string {
   const mbps = (bytesPerSecond * 8) / 1e6;
-  return `${number.format(mbps >= 100 ? Math.round(mbps) : mbps)} Mbps`;
+  const digits = { maximumFractionDigits: mbps >= 100 ? 0 : 1 };
+  return `${mbps.toLocaleString(lang, digits)} Mbps`;
 }
 
 /** Temps restant, arrondi pour ne pas danser sous les yeux. */

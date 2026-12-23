@@ -1,5 +1,6 @@
 <script lang="ts">
   // Le nom en haut, et la liste qui s'ouvre dessous : un clic, un clic, c'est changé.
+  import { txt } from "./lang";
   import type { Device } from "./api";
   import Header from "./Header.svelte";
 
@@ -61,7 +62,7 @@
     rows[(at + step + rows.length) % rows.length]?.focus();
   }
 
-  const status = $derived(current.online ? "Connecté" : current.refused ? "Liaison perdue" : "Hors ligne");
+  const status = $derived(current.online ? txt.connected : current.refused ? txt.linkLost : txt.offline);
 </script>
 
 <svelte:window onkeydown={keys} />
@@ -84,38 +85,38 @@
     bind:this={opener}
     class="opener"
     onclick={toggle}
-    aria-label="Changer d’appareil ({current.name})"
+    aria-label={txt.changeDevice(current.name)}
     aria-expanded={open}
   ></button>
 {/if}
 
 {#if open}
-  <div class="menu" bind:this={list} role="group" aria-label="Appareils">
+  <div class="menu" bind:this={list} role="group" aria-label={txt.devices}>
     {#each devices as d (d.id)}
       {#if leaving === d.id}
         <div class="row leaving">
           <span class="name">{d.name}</span>
-          <button class="yes" onclick={() => remove(d.id)}>Retirer</button>
-          <button class="no" onclick={() => (leaving = null)}>Garder</button>
+          <button class="yes" onclick={() => remove(d.id)}>{txt.remove}</button>
+          <button class="no" onclick={() => (leaving = null)}>{txt.keep}</button>
         </div>
       {:else}
         <div class={["row", { on: d.id === current.id }]}>
           <button class="pick" onclick={() => choose(d.id)} aria-current={d.id === current.id}>
             <span class={["dot", { online: d.online }]}></span>
             <span class={["name", { away: !d.online }]}>{d.name}</span>
-            {#if !d.online}<small>{d.refused ? "Liaison perdue" : "Hors ligne"}</small>{/if}
+            {#if !d.online}<small>{d.refused ? txt.linkLost : txt.offline}</small>{/if}
             {#if d.id === current.id}<svg class="tick" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500L8.300 15L16.500 5.500" /></svg>{/if}
           </button>
-          <button class="cross" onclick={() => (leaving = d.id)} aria-label="Retirer {d.name}">
+          <button class="cross" onclick={() => (leaving = d.id)} aria-label={txt.removeName(d.name)}>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6L14 14M14 6L6 14" /></svg>
           </button>
         </div>
       {/if}
     {/each}
     {#if full}
-      <p>Retire un appareil pour en ajouter un autre.</p>
+      <p>{txt.full}</p>
     {:else}
-      <button class="add" onclick={() => (close(), onadd())}><b>+</b> Relier un appareil</button>
+      <button class="add" onclick={() => (close(), onadd())}><b>+</b> {txt.addDevice}</button>
     {/if}
   </div>
 {/if}

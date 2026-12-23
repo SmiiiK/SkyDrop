@@ -1,0 +1,2 @@
+NSLocalNetworkUsageDescription = "SkyDrop cherche tes appareils sur le réseau local et leur envoie tes fichiers.";
+NSDownloadsFolderUsageDescription = "SkyDrop y dépose les fichiers reçus.";

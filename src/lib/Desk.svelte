@@ -1,5 +1,6 @@
 <script lang="ts">
   // La fenêtre de l'ordinateur, une fois au moins un appareil relié.
+  import { txt } from "./lang";
   import { onMount } from "svelte";
   import type { api as Api, Snapshot } from "./api";
   import Devices from "./Devices.svelte";
@@ -97,7 +98,7 @@
 
   <Flight
     bind:this={flight}
-    take="Voir dans Téléchargements"
+    take={txt.showDownloads}
     oncancel={api.cancel}
     onreveal={api.reveal}
     onbusy={(yes) => (flying = yes)}
@@ -106,26 +107,26 @@
     {#snippet idle({ dragging }: { dragging: boolean })}
       <Zone {dragging}>
         {#if selected.refused}
-          <strong>{selected.name} ne reconnaît plus cet ordinateur</strong>
-          <button class="pill" onclick={() => api.pairing(true)}>Relier à nouveau</button>
+          <strong>{txt.forgotten(selected.name)}</strong>
+          <button class="pill" onclick={() => api.pairing(true)}>{txt.linkAgain}</button>
         {:else if selected.online || dragging}
-          <strong>{dragging ? "Lâche, ça part !" : "Glisse tes fichiers ici"}</strong>
-          <span>{dragging ? "" : "Fichiers et dossiers partent aussitôt"}</span>
+          <strong>{dragging ? txt.release : txt.dropHere}</strong>
+          <span>{dragging ? "" : txt.dropHint}</span>
         {:else}
-          <strong>En attente de {selected.name}</strong>
+          <strong>{txt.waitingFor(selected.name)}</strong>
           {#if selected.phone}
-            <span>Ouvre ta page SkyDrop sur ce téléphone</span>
-            {#if snap.web.length}<span class="address">{snap.web.join(" ou ")}</span>{/if}
+            <span>{txt.openPage}</span>
+            {#if snap.web.length}<span class="address">{snap.web.join(txt.or)}</span>{/if}
           {:else if asking === selected.id}
             <form onsubmit={saveAddress}>
               <!-- svelte-ignore a11y_autofocus -->
-              <input bind:value={address} placeholder="192.168.1.20" aria-label="Adresse IP de {selected.name}" autofocus />
+              <input bind:value={address} placeholder="192.168.1.20" aria-label={txt.ipOf(selected.name)} autofocus />
               <button class="pill">OK</button>
             </form>
             {#if wrong}<span role="alert">{wrong}</span>{/if}
           {:else}
-            <span>Ouvre SkyDrop sur cet ordinateur</span>
-            <button class="link" onclick={() => ((asking = selected.id), (address = ""), (wrong = ""))}>Saisir son adresse IP</button>
+            <span>{txt.openApp}</span>
+            <button class="link" onclick={() => ((asking = selected.id), (address = ""), (wrong = ""))}>{txt.enterItsIp}</button>
           {/if}
         {/if}
       </Zone>

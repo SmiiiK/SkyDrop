@@ -1,6 +1,7 @@
 //! Barre des menus (Mac) ou zone près de l'horloge (Windows).
 
 use crate::{App, is_visible, set_visible};
+use skydrop_core::Lang;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -23,18 +24,19 @@ fn windows_icon(app: &tauri::App) -> &'static [u8] {
 }
 
 pub fn build(app: &tauri::App) -> tauri::Result<()> {
+    let l = Lang::current();
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
-    let start = CheckMenuItem::with_id(app, "start", "Démarrer avec l'ordinateur", true, autostart, None::<&str>)?;
+    let start = CheckMenuItem::with_id(app, "start", l.pick("Démarrer avec l'ordinateur", "Start with the computer"), true, autostart, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &item("open", "Ouvrir SkyDrop")?,
+            &item("open", l.pick("Ouvrir SkyDrop", "Open SkyDrop"))?,
             &PredefinedMenuItem::separator(app)?,
             &start,
-            &item("link", "Relier un appareil")?,
+            &item("link", l.pick("Relier un appareil", "Link a device"))?,
             &PredefinedMenuItem::separator(app)?,
-            &item("quit", "Quitter SkyDrop")?,
+            &item("quit", l.pick("Quitter SkyDrop", "Quit SkyDrop"))?,
         ],
     )?;
     let tray = TrayIconBuilder::<Wry>::with_id("tray");

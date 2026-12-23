@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "SkyDrop",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "identifier": "dev.skydrop.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -34,7 +34,7 @@
     "targets": ["app", "dmg", "nsis"],
     "category": "Utility",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "12.0" },
-    "windows": { "nsis": { "installMode": "currentUser", "languages": ["French"], "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico", "installerHooks": "windows.nsh" } }
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "12.0", "files": { "Resources/en.lproj/InfoPlist.strings": "lang/en.strings", "Resources/fr.lproj/InfoPlist.strings": "lang/fr.strings" } },
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["English", "French"], "installerIcon": "icons/icon.ico", "uninstallerIcon": "icons/icon.ico", "installerHooks": "windows.nsh" } }
   }
 }

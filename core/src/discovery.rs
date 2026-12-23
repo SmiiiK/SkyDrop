@@ -1,5 +1,6 @@
 //! Annonce et recherche sur le réseau local, avec mDNS.
 
+use crate::lang::Lang;
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::{IpAddr, SocketAddr};
 
@@ -49,7 +50,7 @@ impl Discovery {
                         if found_id == id {
                             continue;
                         }
-                        let name = s.get_property_val_str("name").unwrap_or("Ordinateur");
+                        let name = s.get_property_val_str("name").unwrap_or_default();
                         let addrs = s
                             .get_addresses_v4()
                             .into_iter()
@@ -79,5 +80,5 @@ impl Discovery {
 /// Un nom venu du réseau est affiché : on le garde court et sans caractère de contrôle.
 pub fn clean_name(raw: &str) -> String {
     let s: String = raw.chars().filter(|c| !c.is_control()).take(60).collect();
-    if s.trim().is_empty() { "Ordinateur".into() } else { s.trim().to_owned() }
+    if s.trim().is_empty() { Lang::current().pick("Ordinateur", "Computer").into() } else { s.trim().to_owned() }
 }

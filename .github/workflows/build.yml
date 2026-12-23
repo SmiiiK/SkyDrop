@@ -1,6 +1,6 @@
 # Teste et compile SkyDrop sur un vrai Mac et un vrai Windows.
 # Les installateurs se téléchargent en bas de la page de chaque exécution.
-name: Compiler
+name: Build
 on:
   push:
     branches: [main]
@@ -20,13 +20,13 @@ jobs:
         # Les minutes Mac coûtent dix fois plus sur le quota gratuit : ce côté
         # ne tourne que lancé à la main, avec « Run workflow ».
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
-        job: [tests, installeur]
+        job: [tests, installer]
     name: ${{ matrix.job }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        if: matrix.job == 'installeur'
+        if: matrix.job == 'installer'
         with: { node-version: lts/*, cache: npm }
       # Les bibliothèques déjà compilées resservent, même si l'une a changé.
       - uses: actions/cache@v6
@@ -40,18 +40,18 @@ jobs:
         run: cargo test --release -p skydrop-core
       - if: matrix.job == 'tests'
         run: cargo test --release -p skydrop-core --test big -- --ignored --nocapture
-      - if: matrix.job == 'installeur'
+      - if: matrix.job == 'installer'
         run: npm ci
       # Sinon un ancien installateur, gardé en réserve, serait livré avec le neuf.
-      - if: matrix.job == 'installeur'
+      - if: matrix.job == 'installer'
         run: rm -rf target/release/bundle
         shell: bash
-      - if: matrix.job == 'installeur'
+      - if: matrix.job == 'installer'
         run: npm run check
-      - if: matrix.job == 'installeur'
+      - if: matrix.job == 'installer'
         run: npx tauri build --bundles ${{ matrix.os == 'macos-latest' && 'dmg' || 'nsis' }}
       - uses: actions/upload-artifact@v7
-        if: matrix.job == 'installeur'
+        if: matrix.job == 'installer'
         with:
           name: ${{ matrix.os == 'macos-latest' && 'SkyDrop-Mac' || 'SkyDrop-Windows' }}
           path: |

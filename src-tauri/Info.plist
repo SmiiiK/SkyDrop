@@ -2,11 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>en</string><string>fr</string></array>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>SkyDrop cherche ton autre ordinateur sur le réseau local et lui envoie tes fichiers.</string>
+  <string>SkyDrop finds your devices on the local network and sends them your files.</string>
   <key>NSBonjourServices</key>
   <array><string>_skydrop._tcp</string></array>
   <key>NSDownloadsFolderUsageDescription</key>
-  <string>SkyDrop y dépose les fichiers reçus.</string>
+  <string>SkyDrop saves received files there.</string>
 </dict>
 </plist>

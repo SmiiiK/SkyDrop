@@ -27,6 +27,7 @@ export type Snapshot = {
 };
 
 export const api = {
+  language: () => invoke<string>("language"),
   snapshot: () => invoke<Snapshot>("snapshot"),
   transfers: () => invoke<Transfer[]>("transfers"),
   pair: (target: string, code: string) => invoke<void>("pair", { target, code }),

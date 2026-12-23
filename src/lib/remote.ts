@@ -1,4 +1,5 @@
 // Le téléphone parle à l'ordinateur : une page ne peut que demander.
+import { lang, txt } from "./lang";
 import type { Transfer } from "./transfer";
 
 export type View = {
@@ -7,6 +8,8 @@ export type View = {
   /** Autre appareil avec qui un transfert est en cours. */
   busy: string | null;
   transfer: Transfer | null;
+  /** Pourquoi il a échoué, vu du téléphone. */
+  error: string | null;
   /** Adresse du colis à prendre. */
   parcel: string | null;
   note: number | null;
@@ -25,7 +28,7 @@ export class Refusal extends Error {
 }
 
 async function call(method: string, path: string, body?: BodyInit, signal?: AbortSignal): Promise<Response> {
-  const r = await fetch(`/api/${path}`, { method, body, signal, headers: { "x-skydrop": "1" } });
+  const r = await fetch(`/api/${path}`, { method, body, signal, headers: { "x-skydrop": lang } });
   if (!r.ok) throw new Refusal(await r.text(), r.status);
   return r;
 }
@@ -59,7 +62,7 @@ export const remote = {
       } catch (e) {
         if (e instanceof Refusal) throw e;
         // Un fichier devenu illisible ne reviendra pas : inutile d'insister.
-        if (spot && !(await readable(files[spot.file]))) throw new Refusal("Impossible de lire ce fichier.", 0);
+        if (spot && !(await readable(files[spot.file]))) throw new Refusal(txt.cantRead, 0);
         // Réseau coupé : l'ordinateur dira où reprendre.
         spot = null;
         await pause(1000);
@@ -71,7 +74,7 @@ export const remote = {
 
   /** La page se ferme : ses fichiers disparaissent avec elle. */
   leave(id: number) {
-    fetch("/api/annuler", { method: "POST", keepalive: true, headers: { "x-skydrop": "1" }, body: JSON.stringify({ id }) }).catch(() => {});
+    fetch("/api/annuler", { method: "POST", keepalive: true, headers: { "x-skydrop": lang }, body: JSON.stringify({ id }) }).catch(() => {});
   },
 
   refuse: () => post("refuser"),
@@ -95,6 +98,6 @@ export function kind(): string {
   if (/iPhone|iPod/.test(ua)) return "iPhone";
   // Un iPad se fait passer pour un Mac, mais aucun Mac n'a d'écran tactile.
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
-  if (/Android/.test(ua)) return /Mobile/.test(ua) ? "Android" : "Tablette";
-  return "Navigateur";
+  if (/Android/.test(ua)) return /Mobile/.test(ua) ? "Android" : txt.tablet;
+  return txt.browser;
 }

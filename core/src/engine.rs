@@ -7,9 +7,10 @@ pub use web::{Assets, WEB_PORT};
 
 use crate::devices::{Book, Device, Link};
 use crate::discovery::{Change, Discovery, Found, clean_name};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, spoken};
 use crate::identity::{Fingerprint, Identity, fingerprint};
 use crate::inbox::{self, Inbox, Incoming, KEEP};
+use crate::lang::Lang;
 use crate::outbox::{self, Parcel, Start};
 use crate::pairing::{CODE_LIFE, Channel, CodeSlot, Handshake};
 use crate::runway::{Hold, Runway};
@@ -94,7 +95,8 @@ pub struct Transfer {
     pub total: u64,
     /// Octets par seconde.
     pub speed: f64,
-    pub error: Option<String>,
+    #[serde(serialize_with = "spoken")]
+    pub error: Option<Error>,
     /// Vrai si quelqu'un a annulé, plutôt qu'une panne.
     pub cancelled: bool,
     /// L'appareil de l'autre côté.
@@ -105,6 +107,13 @@ pub struct Transfer {
     pub skipped: u32,
     #[serde(skip)]
     pub paths: Vec<PathBuf>,
+}
+
+impl Transfer {
+    /// Le nom du fichier, ou leur nombre dans la langue de cet ordinateur.
+    pub fn title(&self) -> String {
+        if self.items > 1 { Lang::current().items(self.items as usize) } else { self.label.clone() }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -950,7 +959,7 @@ impl Engine {
             Err(e) => {
                 t.phase = Phase::Failed;
                 t.cancelled = matches!(e, Error::Cancelled | Error::PeerCancelled);
-                t.error = Some(e.to_string());
+                t.error = Some(e);
             }
         }
         lock(&self.0.state).cancels.remove(&t.id);

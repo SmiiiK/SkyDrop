@@ -157,7 +157,7 @@ async fn la_place_reste_reservee_apres_une_coupure() {
     assert_eq!(mac.finished().await.peer, "PC 2");
     assert_eq!(two.finished().await.phase, Phase::Done);
     c.fault.store(0, SeqCst);
-    assert_eq!(one.finished().await.error, Some(Error::PeerCancelled.to_string()));
+    assert_eq!(one.finished().await.error, Some(Error::PeerCancelled));
     assert_eq!(mac.received(), ["autre.txt"]);
     mac.assert_staging_empty();
 }
@@ -177,7 +177,7 @@ async fn relance_l_expediteur_envoie_autre_chose() {
     let again = start("PC", one.dir.clone()).await;
     one.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
     again.send(vec![again.file("autre.txt", b"autre")]);
-    assert_eq!(mac.finished().await.error, Some(Error::Interrupted.to_string()));
+    assert_eq!(mac.finished().await.error, Some(Error::Interrupted));
     assert_eq!(mac.finished().await.phase, Phase::Done);
     assert_eq!(mac.received(), ["autre.txt"]);
 }
@@ -204,7 +204,7 @@ async fn quatre_appareils_au_plus() {
     let gone = mac.id_of("PC 3");
     mac.engine.forget(&gone).unwrap();
     others[2].send(vec![others[2].file("x", b"x")]);
-    assert_eq!(others[2].finished().await.error, Some(Error::NotPaired.to_string()));
+    assert_eq!(others[2].finished().await.error, Some(Error::NotPaired));
     pair(&mac, &late).await;
     assert_eq!(mac.engine.snapshot().devices.len(), 4);
     mac.assert_nothing_left();

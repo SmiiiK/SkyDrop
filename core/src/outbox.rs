@@ -1,6 +1,7 @@
 //! Côté envoi : inventaire puis lecture des fichiers, morceau par morceau.
 
 use crate::error::{Error, Result};
+use crate::lang::Lang;
 use crate::wire::{CHUNK, Entry, EntryKind, Kind, Offer, encode, encode_json};
 use std::fs::{self, File, Metadata};
 use std::io::Read;
@@ -33,7 +34,7 @@ fn display(p: &Path) -> String {
 pub fn label(paths: &[PathBuf]) -> String {
     match paths {
         [one] => display(one),
-        many => format!("{} éléments", many.len()),
+        many => Lang::current().items(many.len()),
     }
 }
 

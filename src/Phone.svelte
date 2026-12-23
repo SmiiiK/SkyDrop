@@ -1,5 +1,6 @@
 <script lang="ts">
   // La page du téléphone. Elle appartient à un seul ordinateur : celui qui la sert.
+  import { txt } from "./lib/lang";
   import { onMount, tick } from "svelte";
   import Flight from "./lib/Flight.svelte";
   import Header from "./lib/Header.svelte";
@@ -92,7 +93,7 @@
     if (t.id === told) return;
     if (over) told = t.id;
     // Vu d'ici, tout est dans l'autre sens.
-    const mine: Transfer = { ...t, peer: v.computer, error: words(t) };
+    const mine: Transfer = { ...t, peer: v.computer, error: v.error };
     if (t.direction === "receive") flight?.update({ ...mine, direction: "send" });
     else incoming(mine, over);
   }
@@ -122,12 +123,6 @@
     }
   }
 
-  /** L'ordinateur raconte l'annulation de son point de vue : on inverse. */
-  function words(t: Transfer): string | null {
-    if (!t.cancelled) return t.error;
-    return t.error === "Envoi annulé." ? `Annulé depuis ${view?.computer}.` : "Envoi annulé.";
-  }
-
   function say(text: string) {
     clearTimeout(noticeTimer);
     notice = text;
@@ -138,7 +133,7 @@
     try {
       await action;
     } catch (e) {
-      say(e instanceof Refusal ? e.message : "L’ordinateur ne répond pas.");
+      say(e instanceof Refusal ? e.message : txt.noAnswer);
     }
   }
 
@@ -183,13 +178,13 @@
     try {
       text = await navigator.clipboard.readText();
     } catch {
-      throw "Touche « Coller » quand le téléphone le demande.";
+      throw txt.allowPaste;
     }
-    if (!text.trim()) throw "Rien à coller. Copie d’abord un texte.";
+    if (!text.trim()) throw txt.nothingToPaste;
     try {
       await remote.sendText(text);
     } catch (e) {
-      throw e instanceof Refusal ? e.message : "L’ordinateur ne répond pas.";
+      throw e instanceof Refusal ? e.message : txt.noAnswer;
     }
   }
 
@@ -199,7 +194,7 @@
       const text = remote.text(id).then((t) => new Blob([t], { type: "text/plain" }));
       await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
     } catch {
-      throw "Impossible de copier. Réessaie.";
+      throw txt.cantCopy;
     }
     remote.dropText(id).catch(() => {});
   }
@@ -252,7 +247,7 @@
   });
 
   const percent = $derived(view?.transfer ? Math.floor(ratio(view.transfer) * 100) : 0);
-  const status = $derived(!online ? "Hors ligne" : view?.busy ? `Occupé avec ${view.busy}` : "Connecté");
+  const status = $derived(!online ? txt.offline : view?.busy ? txt.busyWith(view.busy) : txt.connected);
 </script>
 
 <div class="page">
@@ -263,7 +258,7 @@
     <Header name={view.computer} {status} {online} />
     <Flight
       bind:this={flight}
-      take="Touche pour l’enregistrer"
+      take={txt.tapToSave}
       oncancel={(id) => attempt(remote.stop(id))}
       onreveal={take}
       onrefuse={refuse}
@@ -273,22 +268,22 @@
       {#snippet idle()}
         <Zone>
           {#if taking}
-            <strong>{taking.active ? `Enregistrement… ${percent} %` : "Accepte le téléchargement"}</strong>
-            <span>Dans tes téléchargements</span>
+            <strong>{taking.active ? txt.saving(percent) : txt.accept}</strong>
+            <span>{txt.inDownloads}</span>
           {:else if !online}
-            <strong>{view?.computer} ne répond pas</strong>
-            <span>Vérifie que SkyDrop y est ouvert<br />et que tu es sur le même Wi-Fi.</span>
+            <strong>{txt.silent(view?.computer ?? "")}</strong>
+            <span>{txt.checkOpen}<br />{txt.checkWifi}</span>
           {:else if view?.busy}
-            <strong>Un instant…</strong>
-            <span>Tu pourras envoyer dès<br />que son transfert est fini.</span>
+            <strong>{txt.moment}</strong>
+            <span>{txt.soon}<br />{txt.soonEnd}</span>
           {:else}
             <button class="touch" onclick={() => picker?.click()}>
               <span class="plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V19M5 12H19" /></svg></span>
-              <strong>Touche pour envoyer</strong>
-              <span>Photos, vidéos ou fichiers</span>
+              <strong>{txt.tapToSend}</strong>
+              <span>{txt.whatToSend}</span>
             </button>
             {#if saved}
-              <button class="link again" onclick={() => ((saved = false), attempt(remote.again()))}>Pas reçu ? Recommencer</button>
+              <button class="link again" onclick={() => ((saved = false), attempt(remote.again()))}>{txt.notReceived}</button>
             {/if}
           {/if}
         </Zone>

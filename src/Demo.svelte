@@ -2,10 +2,12 @@
   // L'animation seule, avec de faux transferts. Absente de l'application.
   import type { api as Api, Device, Snapshot } from "./lib/api";
   import Desk from "./lib/Desk.svelte";
+  import { lang } from "./lib/lang";
   import Pairing from "./lib/Pairing.svelte";
   import Sky from "./lib/Sky.svelte";
   import type { Transfer } from "./lib/transfer";
 
+  const en = lang === "en";
   let desk = $state<Desk>();
   let refuse = false;
   let id = 0;
@@ -18,7 +20,7 @@
     name: "MacBook Pro",
     addresses: ["192.168.1.14"],
     web: ["192.168.1.14:47821"],
-    devices: [device("a", "PC du bureau", false, true), device("b", "iPhone", true, true), device("c", "PC du salon", false, false)],
+    devices: [device("a", en ? "Office PC" : "PC du bureau", false, true), device("b", "iPhone", true, true), device("c", en ? "Living room PC" : "PC du salon", false, false)],
     selected: "a",
     full: false,
     busy: null,
@@ -28,6 +30,7 @@
   });
   const nothing = async () => {};
   const api = {
+    language: async () => lang,
     snapshot: async () => snap,
     transfers: async () => [],
     pair: nothing,
@@ -64,7 +67,7 @@
   function run(direction: "send" | "receive", seconds: number, fail = false, pause = false) {
     clearInterval(timer);
     const total = seconds * 118e6;
-    const label = items > 1 ? `${items} éléments` : "Vacances à la mer.mov";
+    const label = en ? "Beach holiday.mov" : "Vacances à la mer.mov";
     const t: Transfer = { id: ++id, direction, phase: "active", label, items, done: 0, total, speed: 118e6, error: null, cancelled: false, skipped: 0, peer: snap.devices.find((d) => d.id === snap.selected)?.name ?? "", behind: null };
     snap.busy = snap.selected;
     current = t;
@@ -87,7 +90,7 @@
         t.phase = "waiting";
         return desk?.update({ ...t });
       }
-      if (fail && t.done > total * 0.6) return stop("Connexion perdue. Rien d'incomplet n'a été gardé.");
+      if (fail && t.done > total * 0.6) return stop(en ? "Connection lost. Nothing incomplete was kept." : "Connexion perdue. Rien d'incomplet n'a été gardé.");
       if (t.done >= total) {
         t.phase = "done";
         snap.busy = null;

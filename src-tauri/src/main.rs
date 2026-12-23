@@ -5,7 +5,7 @@ mod notify;
 mod tray;
 
 use skydrop_core::{
-    Config, DEFAULT_PORT, Direction, Engine, Event, Events, Note, Phase, Snapshot, Transfer, WEB_PORT, Web,
+    Config, DEFAULT_PORT, Direction, Engine, Event, Events, Lang, Note, Phase, Snapshot, Transfer, WEB_PORT, Web,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::net::Ipv4Addr;
@@ -33,6 +33,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 // ---- Commandes appelées par l'interface -------------------------------------
+
+/// La langue du système, que la page ne devine pas toujours bien.
+#[tauri::command]
+fn language() -> &'static str {
+    Lang::current().code()
+}
 
 #[tauri::command]
 fn snapshot(app: State<App>) -> Snapshot {
@@ -122,7 +128,7 @@ fn copy_note(app: State<App>, id: u64) -> Result<(), String> {
     let text = text.replace('\n', "\r\n");
     arboard::Clipboard::new()
         .and_then(|mut c| confidential(c.set()).text(text))
-        .map_err(|_| "Impossible de copier. Réessaie.".to_string())?;
+        .map_err(|_| Lang::current().pick("Impossible de copier. Réessaie.", "Couldn't copy. Try again.").to_string())?;
     app.engine.drop_note(id);
     Ok(())
 }
@@ -197,7 +203,11 @@ fn forward(app: AppHandle, mut events: Events) {
                 let _ = app.emit("note", &n);
                 // Le contenu n'est pas montré : c'est peut-être un mot de passe.
                 if !window(&app).is_some_and(|w| w.is_focused().unwrap_or(false)) {
-                    notify::show(&app, n.id, &format!("Texte reçu de {}", n.peer), "Clique pour le copier.");
+                    let (title, body) = Lang::current().pick(
+                        (format!("Texte reçu de {}", n.peer), "Clique pour le copier."),
+                        (format!("Text from {}", n.peer), "Click to copy it."),
+                    );
+                    notify::show(&app, n.id, &title, body);
                 }
             }
             Event::Transfer(t) => {
@@ -216,7 +226,7 @@ fn forward(app: AppHandle, mut events: Events) {
                     } else if awake.is_none() {
                         awake = keepawake::Builder::default()
                             .idle(true)
-                            .reason("Transfert de fichiers")
+                            .reason(Lang::current().pick("Transfert de fichiers", "File transfer"))
                             .app_name("SkyDrop")
                             .create()
                             .ok();
@@ -240,16 +250,17 @@ fn forward(app: AppHandle, mut events: Events) {
 
 fn announce(app: &AppHandle, t: &Transfer) {
     let watching = window(app).is_some_and(|w| w.is_focused().unwrap_or(false));
-    let peer = &t.peer;
+    let (l, peer, what) = (Lang::current(), &t.peer, t.title());
     let (title, body) = match (t.phase, t.direction) {
         (Phase::Done, Direction::Receive) => {
-            (format!("Reçu de {peer}"), format!("{}\nClique pour l'afficher.", t.label))
+            (l.pick(format!("Reçu de {peer}"), format!("Received from {peer}")),
+             format!("{what}\n{}", l.pick("Clique pour l'afficher.", "Click to show it.")))
         }
         // Le reste n'est signalé que si la fenêtre ne le montre pas déjà.
         _ if watching => return,
-        (Phase::Done, _) => (format!("Bien arrivé sur {peer}"), t.label.clone()),
+        (Phase::Done, _) => (l.pick(format!("Bien arrivé sur {peer}"), format!("Delivered to {peer}")), what),
         _ if t.cancelled && t.direction == Direction::Send => return,
-        _ => (t.label.clone(), t.error.clone().unwrap_or_default()),
+        _ => (what, t.error.as_ref().map(ToString::to_string).unwrap_or_default()),
     };
     notify::show(app, t.id, &title, &body);
 }
@@ -276,10 +287,11 @@ fn computer_name() -> String {
         .and_then(|o| String::from_utf8(o.stdout).ok());
     #[cfg(windows)]
     let name = std::env::var("COMPUTERNAME").ok();
-    name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Ordinateur".into())
+    name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| Lang::current().pick("Ordinateur", "Computer").into())
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    Lang::of(&sys_locale::get_locale().unwrap_or_default()).set();
     let downloads = app.path().download_dir()?;
     let handle = app.handle().clone();
     let assets = move |name: &str| handle.asset_resolver().get(name.into()).map(|a| (a.bytes, a.mime_type));
@@ -317,7 +329,7 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         .invoke_handler(tauri::generate_handler![
-            snapshot, transfers, pair, pairing, select, forget, set_address, send_dropped, cancel, reveal, note,
+            language, snapshot, transfers, pair, pairing, select, forget, set_address, send_dropped, cancel, reveal, note,
             send_clipboard, copy_note, drop_note
         ])
         .setup(setup)

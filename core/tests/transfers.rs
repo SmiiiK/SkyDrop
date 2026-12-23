@@ -169,7 +169,7 @@ async fn annuler_pendant_l_attente() {
         // Le réseau revient : l'autre côté l'apprend, et tout est effacé.
         c.fault.store(0, SeqCst);
         let second = if sender { b.finished().await } else { a.finished().await };
-        assert_eq!(second.error, Some(Error::PeerCancelled.to_string()), "envoi annulé : {sender}");
+        assert_eq!(second.error, Some(Error::PeerCancelled), "envoi annulé : {sender}");
         b.assert_nothing_left();
     }
 }
@@ -183,7 +183,7 @@ async fn renvoyer_apres_avoir_relance_l_expediteur() {
     a.engine.force_route(Some(c.addr));
     b.engine.force_route(Some(a.addr().parse().unwrap()));
     let r = b.finished().await;
-    assert_eq!(r.error, Some(Error::Interrupted.to_string()));
+    assert_eq!(r.error, Some(Error::Interrupted));
     assert!(b.received().is_empty());
 
     c.fault.store(0, SeqCst);
@@ -202,7 +202,7 @@ async fn fichier_modifie_pendant_la_coupure() {
     fs::write(a.dir.path().join("film.mov"), noise(FILM / 2)).unwrap();
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert_eq!((s.phase, r.phase), (Phase::Failed, Phase::Failed), "{s:?} {r:?}");
-    assert_eq!(s.error, Some(Error::SourceChanged("film.mov".into()).to_string()));
+    assert_eq!(s.error, Some(Error::SourceChanged("film.mov".into())));
     b.assert_nothing_left();
 }
 
@@ -246,7 +246,7 @@ async fn cancelled_by(sender: bool) {
     if sender { a.engine.cancel(s.id) } else { b.engine.cancel(r.id) }
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert!(s.cancelled && r.cancelled, "{s:?} {r:?}");
-    let (here, there) = (Error::Cancelled.to_string(), Error::PeerCancelled.to_string());
+    let (here, there) = (Error::Cancelled, Error::PeerCancelled);
     let (es, er) = if sender { (here, there) } else { (there, here) };
     assert_eq!((s.error, r.error), (Some(es), Some(er)));
     b.assert_nothing_left();

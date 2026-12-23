@@ -1,9 +1,10 @@
 <script lang="ts">
   // L'écran principal : relie les vrais transferts à la scène.
+  import { txt } from "./lang";
   import { onMount, type Snippet } from "svelte";
   import Actors from "./Actors.svelte";
   import type { Stage } from "./stage";
-  import { ratio, remaining, speed, type Transfer } from "./transfer";
+  import { ratio, remaining, speed, title, type Transfer } from "./transfer";
 
   type Props = {
     /** Ce qui occupe le milieu quand rien ne vole. */
@@ -144,15 +145,14 @@
     if (t.phase === "failed") return t.error ?? "";
     if (t.phase === "done") {
       if (t.direction === "receive") return take;
-      const note = t.skipped ? ` (${t.skipped} raccourci${t.skipped > 1 ? "s" : ""} ignoré${t.skipped > 1 ? "s" : ""})` : "";
-      return `Bien arrivé sur ${t.peer}${note}`;
+      return txt.delivered(t.peer) + (t.skipped ? txt.skipped(t.skipped) : "");
     }
-    if (t.phase === "verifying") return "Vérification…";
-    if (t.phase === "waiting") return "Connexion perdue, reprise dès que possible";
-    if (t.phase === "offered") return `Touche le colis sur ${t.peer} pour l’enregistrer`;
-    if (t.behind) return `Occupé avec ${t.behind}, ça partira juste après`;
-    if (t.phase !== "active") return "Préparation…";
-    return `${percent} % · ${speed(t.speed)}${left > 3 ? ` · ${remaining(left)}` : ""}`;
+    if (t.phase === "verifying") return txt.verifying;
+    if (t.phase === "waiting") return txt.reconnecting;
+    if (t.phase === "offered") return txt.tapParcelOn(t.peer);
+    if (t.behind) return txt.behind(t.behind);
+    if (t.phase !== "active") return txt.preparing;
+    return `${txt.percent(percent)} · ${speed(t.speed)}${left > 3 ? ` · ${remaining(left)}` : ""}`;
   });
 </script>
 
@@ -170,28 +170,28 @@
     {#if landed && t.direction === "receive"}
       <button class={["open", { opening }]} onclick={() => open(t.id)}>
         <span class="hit"></span>
-        <strong>{t.label}</strong>
+        <strong>{title(t)}</strong>
         <span class="link">{status}</span>
       </button>
-      {#if onrefuse && !opening}<button class="pill" onclick={onrefuse}>Refuser</button>{/if}
+      {#if onrefuse && !opening}<button class="pill" onclick={onrefuse}>{txt.refuse}</button>{/if}
     {:else if t.phase === "done" && t.direction === "receive"}
-      <strong>{t.label}</strong>
-      <span>Reçu et vérifié</span>
+      <strong>{title(t)}</strong>
+      <span>{txt.received}</span>
     {:else}
-      <strong>{t.label}</strong>
+      <strong>{title(t)}</strong>
       <span class="status" role={t.phase === "failed" ? "alert" : undefined}>{status}</span>
       {#if live}
-        <div class="bar" role="progressbar" aria-label="Progression" aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
+        <div class="bar" role="progressbar" aria-label={txt.progress} aria-valuenow={percent} aria-valuemin="0" aria-valuemax="100">
           <i style="transform: scaleX({ratio(t)})"></i>
         </div>
         {#if t.phase !== "verifying"}
-          <button class="pill" onclick={() => oncancel(t.id)}>Annuler</button>
+          <button class="pill" onclick={() => oncancel(t.id)}>{txt.cancel}</button>
         {/if}
       {:else if t.phase === "failed" && settled}
         <button class="pill" onclick={() => (shown = null)}>OK</button>
       {/if}
     {/if}
-    {#if waiting.length}<small>+ {waiting.length} en attente</small>{/if}
+    {#if waiting.length}<small>{txt.waitingCount(waiting.length)}</small>{/if}
   </footer>
 {/if}
 

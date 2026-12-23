@@ -10,6 +10,7 @@ tauri-build = { version = "2", features = [] }
 arboard = { version = "3.6", default-features = false }
 keepawake = "0.6"
 skydrop-core = { path = "../core" }
+sys-locale = "0.3"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-opener = "2"
