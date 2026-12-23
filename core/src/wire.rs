@@ -8,6 +8,7 @@ pub const CHUNK: usize = 256 * 1024;
 pub const MAX_FRAME: usize = CHUNK + 1024;
 /// Avant que l'autre côté soit reconnu, on n'accepte que de petits messages.
 pub const MAX_HELLO: usize = 4096;
+pub const MAX_TEXT: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[repr(u8)]
@@ -39,6 +40,10 @@ pub enum Request {
     Pair { name: String, port: u16, message: Vec<u8> },
     Presence { name: String, port: u16 },
     Send(Offer),
+    /// Un envoi interrompu ne reprendra pas : son début peut être effacé.
+    Abandon { key: String },
+    /// Un texte, suivi de son contenu en UTF-8.
+    Text { bytes: u32 },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -49,6 +54,10 @@ pub struct Offer {
     /// Nombre de fichiers et de dossiers, contenu des dossiers compris.
     pub entries: u64,
     pub bytes: u64,
+    /// Empreinte de ce qui est envoyé, pour reconnaître un envoi interrompu.
+    pub key: String,
+    /// Reprise automatique après une coupure, et non un nouveau dépôt.
+    pub resume: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -56,11 +65,12 @@ pub enum Reply {
     Welcome { name: String },
     PairMessage(Vec<u8>),
     PairConfirm { tag: Vec<u8>, name: String },
-    Ready,
+    /// `entries` éléments sont déjà là en entier, puis `offset` octets du suivant.
+    Ready { known: bool, entries: u64, offset: u64 },
     Done,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Entry {
     /// Numéro de l'élément déposé dont dépend cette entrée.
     pub item: u32,

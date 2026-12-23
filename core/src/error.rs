@@ -12,6 +12,8 @@ pub enum Error {
     Disconnected,
     #[error("Connexion perdue juste à la fin. Vérifie sur l'autre ordinateur si le fichier est arrivé.")]
     DisconnectedAtEnd,
+    #[error("Connexion perdue. Renvoie le même fichier dans les 24 h pour reprendre où il en était.")]
+    Interrupted,
     #[error("L'autre ordinateur est introuvable sur le réseau.")]
     Offline,
     #[error("L'autre ordinateur ne reconnaît plus cette liaison. Il faut les relier à nouveau.")]
@@ -30,6 +32,10 @@ pub enum Error {
     BadPath(String),
     #[error("Rien à envoyer.")]
     Nothing,
+    #[error("Rien à coller. Copie d'abord un texte.")]
+    NoText,
+    #[error("Ce texte est trop long. Envoie-le dans un fichier.")]
+    TextTooLong,
     #[error("Code incorrect.")]
     BadCode,
     #[error("Aucun code actif sur l'autre ordinateur. Ouvre Skydrop là-bas et affiche un nouveau code.")]

@@ -27,17 +27,25 @@ async fn main() {
         println!("liaison : {:?}", engine.pair(address, code).await);
     }
     let e = engine.clone();
+    let rt = tokio::runtime::Handle::current();
     std::thread::spawn(move || {
         let mut last = 0;
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             match line.as_str() {
                 "stop" => e.cancel(last),
+                "texte" => {
+                    let e = e.clone();
+                    rt.spawn(async move { println!("texte : {:?}", e.send_text("Rendez-vous samedi à 10 h devant la gare.\nhttps://exemple.fr/itineraire").await) });
+                }
                 "état" => println!("{:?}", e.snapshot()),
                 path => last = e.send(vec![path.into()]).unwrap_or(0),
             }
         }
     });
     while let Some(event) = events.recv().await {
+        if let Event::Note(n) = &event {
+            println!("texte reçu : {:?}", engine.note_text(n.id));
+        }
         if let Event::Transfer(t) = event
             && !matches!(t.phase, Phase::Active)
         {

@@ -18,6 +18,14 @@
   --offline: #8b9bab;
   --trail: #ffffff;
   --rope: #7a5a3c;
+  --paper: #ffffff;
+  --paper-shade: #e3ebf4;
+  --paper-fold: #cfdbe8;
+  --paper-deep: #b5c6d8;
+  --paper-ink: #5d7690;
+  --paper-text: #23405c;
+  --paper-accent: #c8452b;
+  --paper-ok: #15803f;
   --night: 0;
   --day: 1;
 }
@@ -42,6 +50,10 @@
     --offline: #8d9ac2;
     --trail: #dfe7ff;
     --rope: #cdb79f;
+    --paper: #f4f6ff;
+    --paper-shade: #ccd5f2;
+    --paper-fold: #b3bfe6;
+    --paper-deep: #8f9dcf;
     --night: 1;
     --day: 0;
   }

@@ -92,28 +92,38 @@ async fn doublons() {
     assert_eq!(fs::read(b.downloads().join("photo.jpg")).unwrap(), b"ancien");
 }
 
-async fn broken_network(fault: u8) {
+const FILM: usize = 40 * MO;
+
+/// Un envoi en cours, coupé après 8 Mo.
+async fn cut_short(fault: u8) -> (Computer, Computer, Cable, Vec<u8>) {
     let (mut a, mut b) = couple().await;
     let c = cable(b.addr()).await;
     a.engine.force_route(Some(c.addr));
     c.after.store(8 * MO as u64, SeqCst);
     c.fault.store(fault, SeqCst);
-    let f = a.file("film.mov", &noise(40 * MO));
-    a.engine.send(vec![f.clone()]);
-    let (s, r) = tokio::join!(a.finished(), b.finished());
-    for t in [&s, &r] {
-        assert_eq!(t.phase, Phase::Failed);
-        assert_eq!(t.error, Some(Error::Disconnected.to_string()));
-        assert!(!t.cancelled);
-    }
-    b.assert_nothing_left();
+    let data = noise(FILM);
+    a.engine.send(vec![a.file("film.mov", &data)]);
+    let waiting = |t: &skydrop_core::Transfer| t.phase == Phase::Waiting;
+    let (s, r) = tokio::join!(a.until(waiting), b.until(waiting));
+    assert!(s.error.is_none() && r.done > 0 && r.done < FILM as u64, "{s:?} {r:?}");
+    // Rien d'incomplet n'est jamais visible.
+    assert_eq!(b.received(), Vec::<String>::new());
+    (a, b, c, data)
+}
 
-    // Le réseau revient : un nouvel envoi marche, sans reste ni numéro en trop.
-    c.fault.store(0, SeqCst);
-    a.engine.send(vec![f]);
+async fn broken_network(fault: u8) {
+    // Le réseau recoupe tous les 8 Mo : il faut reprendre plusieurs fois.
+    let (mut a, mut b, c, data) = cut_short(fault).await;
+    let resumed = |t: &skydrop_core::Transfer| t.phase == Phase::Active;
+    let t = b.until(resumed).await;
+    assert!(t.done >= 4 * MO as u64, "reparti de zéro : {t:?}");
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert_eq!((s.phase, r.phase), (Phase::Done, Phase::Done), "{s:?} {r:?}");
+    assert_eq!((s.id, r.id), (1, 1), "un seul et même transfert des deux côtés");
     assert_eq!(b.received(), ["film.mov"]);
+    assert!(fs::read(b.downloads().join("film.mov")).unwrap() == data);
+    b.assert_staging_empty();
+    drop(c);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -124,6 +134,108 @@ async fn coupure_nette() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cable_debranche() {
     broken_network(FREEZE).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dossier_coupe_plusieurs_fois() {
+    let (mut a, mut b) = couple().await;
+    let c = cable(b.addr()).await;
+    a.engine.force_route(Some(c.addr));
+    c.after.store(3 * MO as u64, SeqCst);
+    c.fault.store(CUT, SeqCst);
+    for i in 0..40 {
+        a.file(&format!("Projet/{}/{i}.bin", i % 5), &noise(MO / 2 + i * 1000));
+    }
+    a.engine.send(vec![a.dir.path().join("Projet")]);
+    let (s, r) = tokio::join!(a.finished(), b.finished());
+    assert_eq!((s.phase, r.phase), (Phase::Done, Phase::Done), "{s:?} {r:?}");
+    for i in 0..40 {
+        let got = fs::read(b.downloads().join(format!("Projet/{}/{i}.bin", i % 5))).unwrap();
+        assert!(got == noise(MO / 2 + i * 1000), "{i}");
+    }
+    assert_eq!(list(&b.downloads().join("Projet/0")).len(), 8, "aucun fichier en trop");
+    b.assert_staging_empty();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn annuler_pendant_l_attente() {
+    for sender in [true, false] {
+        let (mut a, mut b, c, _) = cut_short(CUT).await;
+        // Plus aucun octet ne passe, puis on annule d'un côté.
+        a.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
+        if sender { a.engine.cancel(1) } else { b.engine.cancel(1) }
+        let first = if sender { a.finished().await } else { b.finished().await };
+        assert!(first.cancelled, "{first:?}");
+        // Le réseau revient : l'autre côté l'apprend, et tout est effacé.
+        c.fault.store(0, SeqCst);
+        a.engine.force_route(Some(c.addr));
+        let second = if sender { b.finished().await } else { a.finished().await };
+        assert_eq!(second.error, Some(Error::PeerCancelled.to_string()), "envoi annulé : {sender}");
+        b.assert_nothing_left();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renvoyer_apres_avoir_relance_l_expediteur() {
+    let (mut a, mut b, c, data) = cut_short(CUT).await;
+    // Skydrop est fermé sur l'expéditeur : la file est perdue, pas le début reçu.
+    a.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
+    b.engine.force_route(Some(a.addr().parse().unwrap()));
+    let r = b.finished().await;
+    assert_eq!(r.error, Some(Error::Interrupted.to_string()));
+    assert!(b.received().is_empty());
+    a.engine.cancel(1);
+    a.finished().await;
+
+    c.fault.store(0, SeqCst);
+    a.engine.send(vec![a.dir.path().join("film.mov")]);
+    a.engine.force_route(Some(c.addr));
+    let r = b.until(|t| t.done > 0).await;
+    assert!(r.done >= 4 * MO as u64, "reparti de zéro : {r:?}");
+    let r = b.finished().await;
+    assert_eq!(r.phase, Phase::Done, "{r:?}");
+    assert!(fs::read(b.downloads().join("film.mov")).unwrap() == data);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fichier_modifie_pendant_la_coupure() {
+    let (mut a, mut b, c, _) = cut_short(CUT).await;
+    c.fault.store(0, SeqCst);
+    fs::write(a.dir.path().join("film.mov"), noise(FILM / 2)).unwrap();
+    let (s, r) = tokio::join!(a.finished(), b.finished());
+    assert_eq!((s.phase, r.phase), (Phase::Failed, Phase::Failed), "{s:?} {r:?}");
+    assert_eq!(s.error, Some(Error::SourceChanged("film.mov".into()).to_string()));
+    b.assert_nothing_left();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn texte() {
+    let (a, mut b) = couple().await;
+    let text = "  Bonjour 👋\nune adresse : https://exemple.fr/é\n";
+    a.engine.send_text(text).await.unwrap();
+    let note = b.engine.note().unwrap();
+    assert!(note.preview.starts_with("Bonjour 👋\nune"));
+    assert_eq!(b.engine.note_text(note.id).as_deref(), Some(text), "le texte arrive à l'identique");
+    loop {
+        if let skydrop_core::Event::Note(n) = b.events.recv().await.unwrap() {
+            break assert_eq!(n.id, note.id);
+        }
+    }
+    // Le suivant remplace le précédent, même s'il est long.
+    let long = "é".repeat(400_000);
+    a.engine.send_text(&long).await.unwrap();
+    assert_eq!(b.engine.note_text(note.id), None);
+    let note = b.engine.note().unwrap();
+    assert_eq!(note.preview.chars().count(), 400);
+    assert!(b.engine.note_text(note.id).unwrap() == long);
+    b.engine.drop_note(note.id);
+    assert!(b.engine.note().is_none());
+    b.assert_nothing_left();
+
+    assert_eq!(a.engine.send_text(" \n").await, Err(Error::NoText));
+    assert_eq!(a.engine.send_text(&"a".repeat(2 * MO)).await, Err(Error::TextTooLong));
+    a.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
+    assert_eq!(a.engine.send_text("x").await, Err(Error::Offline));
 }
 
 async fn cancelled_by(sender: bool) {

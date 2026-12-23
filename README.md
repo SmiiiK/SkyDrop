@@ -70,6 +70,14 @@ Ouvre Skydrop des deux côtés, puis tape sur l'un le code affiché par l'autre.
 
 Pour changer d'ordinateur : icône Skydrop → Relier un autre ordinateur → Oublier l'ordinateur actuel.
 
+## Envoyer un texte
+
+Copie un texte, puis clique sur la petite feuille en bas à droite de Skydrop (ou Cmd+V / Ctrl+V dans la fenêtre). Sur l'autre ordinateur, clique sur la feuille reçue : le texte est copié. Il n'est jamais écrit sur le disque, et un nouveau texte remplace le précédent. Limite : 1 Mo.
+
+## Si la connexion coupe
+
+Le transfert attend et reprend tout seul là où il en était. Si Skydrop a été fermé sur l'ordinateur qui envoie, renvoie le même fichier : il reprend aussi. Le début reçu reste caché, et s'efface au bout de 24 heures ou si tu annules.
+
 ## Ce qui protège les fichiers
 
 - Connexion TLS 1.3 (rustls). Chaque ordinateur n'accepte que le certificat de l'autre, retenu lors de la liaison.

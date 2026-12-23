@@ -3,61 +3,106 @@
 
 use crate::error::{Error, Result};
 use crate::wire::{Entry, EntryKind, Offer};
+use serde::{Deserialize, Serialize};
 use crate::{fsx, names};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const HIDDEN_PREFIX: &str = ".skydrop-";
 const HIDDEN_SUFFIX: &str = ".partial";
 
+/// Durée pendant laquelle un début de transfert peut encore reprendre.
+pub const KEEP: Duration = Duration::from_secs(24 * 3600);
+const JOURNAL: &str = "journal";
+
 pub struct Inbox {
     downloads: PathBuf,
     staging: PathBuf,
-    next: AtomicU64,
+}
+
+/// Nom du dossier d'attente d'un envoi. Haché : ce qui vient du réseau ne sert
+/// jamais directement de nom de fichier.
+pub fn slot(key: &str) -> String {
+    blake3::hash(key.as_bytes()).to_hex()[..32].to_owned()
+}
+
+/// Ce qui a été reçu, noté au fur et à mesure pour pouvoir reprendre même si
+/// l'app a été fermée. `Open` : élément créé, `Hash` : fichier complet.
+#[derive(Serialize, Deserialize)]
+enum Note {
+    Open { entry: Entry, n: u32 },
+    Hash(String),
 }
 
 impl Inbox {
     pub fn new(downloads: PathBuf, data_dir: &Path) -> Self {
-        Inbox { downloads, staging: data_dir.join("incoming"), next: AtomicU64::new(0) }
+        Inbox { downloads, staging: data_dir.join("incoming") }
     }
 
-    /// Efface ce qu'une coupure de courant ou un arrêt brutal aurait laissé.
-    pub fn clean(&self) {
-        let _ = fs::remove_dir_all(&self.staging);
-        for e in fs::read_dir(&self.downloads).into_iter().flatten().flatten() {
+    /// Efface les restes. Un début de transfert récent est gardé pour la reprise.
+    pub fn clean(&self, starting: bool) {
+        let ours = |e: &fs::DirEntry| {
             let name = e.file_name();
             let name = name.to_string_lossy();
-            if name.starts_with(HIDDEN_PREFIX) && name.ends_with(HIDDEN_SUFFIX) {
+            name.starts_with(HIDDEN_PREFIX) && name.ends_with(HIDDEN_SUFFIX)
+        };
+        let list = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
+        for e in list(&self.staging).chain(list(&self.downloads).filter(ours)) {
+            let age = fs::metadata(e.path().join(JOURNAL)).and_then(|m| m.modified()).map(|t| t.elapsed());
+            let stale = match age {
+                Ok(age) => age.unwrap_or_default() > KEEP,
+                Err(_) => starting,
+            };
+            if stale {
                 let _ = fs::remove_dir_all(e.path());
             }
         }
     }
 
+    fn places(&self, slot: &str) -> [PathBuf; 2] {
+        [self.staging.join(slot), self.downloads.join(format!("{HIDDEN_PREFIX}{slot}{HIDDEN_SUFFIX}"))]
+    }
+
+    /// Oublie le début d'un envoi qui ne reprendra pas.
+    pub fn discard(&self, slot: &str) {
+        for p in self.places(slot) {
+            let _ = fs::remove_dir_all(p);
+        }
+    }
+
+    /// Commence une réception, ou retrouve son début sur le disque.
     pub fn begin(&self, offer: Offer) -> Result<Incoming> {
         fs::create_dir_all(&self.downloads).map_err(Error::write)?;
+        fs::create_dir_all(&self.staging).map_err(Error::write)?;
+        let slot = slot(&offer.key);
+        let [near, hidden] = self.places(&slot);
+        let root = if fsx::same_volume(&self.staging, &self.downloads) { near } else { hidden };
+        if root.exists() {
+            if let Some(found) = self.restore(&root, &offer) {
+                return Ok(found);
+            }
+            fs::remove_dir_all(&root).map_err(Error::write)?;
+        }
         // Sur Mac, l'espace « libre » annoncé oublie ce que le système peut
         // purger : on y laisse l'écriture elle-même signaler un disque plein.
         #[cfg(windows)]
         if fs4::available_space(&self.downloads).is_ok_and(|free| free < offer.bytes) {
             return Err(Error::DiskFull);
         }
-        fs::create_dir_all(&self.staging).map_err(Error::write)?;
-        let n = self.next.fetch_add(1, Relaxed);
-        let root = if fsx::same_volume(&self.staging, &self.downloads) {
-            self.staging.join(n.to_string())
-        } else {
-            self.downloads.join(format!("{HIDDEN_PREFIX}{n}{HIDDEN_SUFFIX}"))
-        };
         fs::create_dir(&root).map_err(Error::write)?;
         fsx::hide(&root);
+        let journal = File::create_new(root.join(JOURNAL)).map_err(Error::write)?;
+        self.open(&root, offer, journal)
+    }
+
+    fn open(&self, root: &Path, offer: Offer, journal: File) -> Result<Incoming> {
         // Chemin complet : lève aussi la limite de 260 caractères de Windows.
-        let root = fs::canonicalize(&root).map_err(Error::write)?;
+        let path = fs::canonicalize(root).map_err(Error::write)?;
         Ok(Incoming {
-            root: Staging(root),
+            root: Staging { path, keep: false },
             downloads: self.downloads.clone(),
             offer,
             seen: 0,
@@ -66,16 +111,55 @@ impl Inbox {
             tops: vec![],
             files: vec![],
             current: None,
+            again: false,
+            resumed: false,
+            journal,
+            touched: Instant::now(),
         })
+    }
+
+    /// Rejoue le journal en revérifiant chaque fichier. Au moindre doute, rien
+    /// n'est repris.
+    fn restore(&self, root: &Path, offer: &Offer) -> Option<Incoming> {
+        let notes = fs::read_to_string(root.join(JOURNAL)).ok()?;
+        let journal = OpenOptions::new().append(true).open(root.join(JOURNAL)).ok()?;
+        let mut i = self.open(root, offer.clone(), journal).ok()?;
+        // Tant que tout n'est pas relu, c'est l'appelant qui décide d'effacer.
+        i.root.keep = true;
+        for line in notes.lines() {
+            match serde_json::from_str(line).ok()? {
+                Note::Open { entry, n } => i.place(entry, Some(n)).ok()?,
+                Note::Hash(h) => {
+                    let mut c = i.current.take()?;
+                    i.received += c.read_back()?;
+                    if c.left != 0 || c.hash.finalize().to_hex().as_str() != h {
+                        return None;
+                    }
+                }
+            }
+        }
+        if let Some(c) = i.current.as_mut() {
+            i.received += c.read_back()?;
+        }
+        if i.received > offer.bytes {
+            return None;
+        }
+        i.root.keep = false;
+        Some(i)
     }
 }
 
-/// Dossier d'attente, effacé quoi qu'il arrive.
-struct Staging(PathBuf);
+/// Dossier d'attente, effacé quoi qu'il arrive, sauf s'il doit servir à reprendre.
+struct Staging {
+    path: PathBuf,
+    keep: bool,
+}
 
 impl Drop for Staging {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -86,15 +170,37 @@ struct Top {
 }
 
 struct Current {
+    entry: Entry,
     file: File,
     hash: blake3::Hasher,
     left: u64,
+    size: u64,
     modified: Option<u64>,
 }
 
+impl Current {
+    /// Relit ce qui est déjà sur le disque et se place à la suite.
+    fn read_back(&mut self) -> Option<u64> {
+        let mut buf = vec![0; 1024 * 1024];
+        let mut total = 0;
+        loop {
+            match self.file.read(&mut buf).ok()? {
+                0 => break,
+                n => {
+                    self.hash.update(&buf[..n]);
+                    total += n as u64;
+                }
+            }
+        }
+        self.left = self.size.checked_sub(total)?;
+        Some(total)
+    }
+}
+
 pub struct Incoming {
-    // `current` avant `root` : le fichier doit être fermé avant l'effacement.
+    // `current` et `journal` avant `root` : fermés avant l'effacement.
     current: Option<Current>,
+    journal: File,
     root: Staging,
     downloads: PathBuf,
     offer: Offer,
@@ -103,10 +209,51 @@ pub struct Incoming {
     dirs: HashMap<(u32, Vec<String>), PathBuf>,
     tops: Vec<Top>,
     files: Vec<PathBuf>,
+    /// Le prochain élément annoncé doit être celui resté en plan.
+    again: bool,
+    resumed: bool,
+    touched: Instant,
 }
 
 impl Incoming {
+    /// Où reprendre : éléments complets, puis octets du suivant.
+    pub fn resume(&mut self) -> (u64, u64) {
+        self.again = self.current.is_some();
+        self.resumed = self.received > 0;
+        (self.seen - self.again as u64, self.current.as_ref().map_or(0, |c| c.size - c.left))
+    }
+
+    pub fn received(&self) -> u64 {
+        self.received
+    }
+
+    pub fn resumed(&self) -> bool {
+        self.resumed
+    }
+
+    /// Ferme tout, mais laisse le début sur le disque pour plus tard.
+    pub fn keep(mut self) {
+        self.root.keep = true;
+    }
+
+    fn note(&mut self, note: &Note) -> Result<()> {
+        let mut line = serde_json::to_vec(note).expect("sérialisable");
+        line.push(b'\n');
+        self.journal.write_all(&line).map_err(Error::write)
+    }
+
     pub fn entry(&mut self, e: Entry) -> Result<()> {
+        if std::mem::take(&mut self.again) {
+            return match &self.current {
+                Some(c) if c.entry == e => Ok(()),
+                _ => Err(Error::Protocol),
+            };
+        }
+        self.place(e, None)
+    }
+
+    /// Crée l'élément, ou le retrouve sous le numéro noté dans le journal.
+    fn place(&mut self, e: Entry, known: Option<u32>) -> Result<()> {
         self.seen += 1;
         if self.current.is_some() || self.seen > self.offer.entries || e.item >= self.offer.items {
             return Err(Error::Protocol);
@@ -121,36 +268,39 @@ impl Incoming {
             if self.tops.len() as u32 != e.item {
                 return Err(Error::Protocol);
             }
-            let dir = self.root.0.join(e.item.to_string());
-            fs::create_dir(&dir).map_err(Error::write)?;
+            let dir = self.root.path.join(e.item.to_string());
+            fs::create_dir_all(&dir).map_err(Error::write)?;
             dir
         } else {
             self.dirs.get(&(e.item, parents.to_vec())).ok_or(Error::Protocol)?.clone()
         };
 
         // Deux noms distincts là-bas peuvent se confondre ici (a.txt et A.txt).
-        let mut n = 0;
-        let (path, file) = loop {
-            let path = parent.join(names::numbered(&name, n, is_dir));
-            let made = if is_dir {
-                fs::create_dir(&path).map(|()| None)
-            } else {
-                OpenOptions::new().write(true).create_new(true).open(&path).map(Some)
-            };
-            match made {
-                Ok(f) => break (path, f),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
-                Err(e) => return Err(Error::write(e)),
-            }
-        };
+        let mut n = known.unwrap_or(0);
+        while known.is_none() && fs::symlink_metadata(parent.join(names::numbered(&name, n, is_dir))).is_ok() {
+            n += 1;
+        }
+        // Noté avant d'être créé : un arrêt entre les deux ne laisse pas d'intrus.
+        if known.is_none() {
+            self.note(&Note::Open { entry: e.clone(), n })?;
+        }
+        let path = parent.join(names::numbered(&name, n, is_dir));
+        let file = if is_dir {
+            fs::create_dir_all(&path).map(|()| None)
+        } else {
+            let mut o = OpenOptions::new();
+            o.read(true).write(true).create(known.is_some()).create_new(known.is_none()).open(&path).map(Some)
+        }
+        .map_err(Error::write)?;
 
         if parents.is_empty() {
             self.tops.push(Top { path: path.clone(), name, is_dir });
         }
-        match (e.kind, file) {
-            (EntryKind::File { size, modified }, Some(file)) => {
+        match (&e.kind, file) {
+            (&EntryKind::File { size, modified }, Some(file)) => {
                 self.files.push(path);
-                self.current = Some(Current { file, hash: blake3::Hasher::new(), left: size, modified });
+                self.current =
+                    Some(Current { entry: e, file, hash: blake3::Hasher::new(), left: size, size, modified });
             }
             _ => {
                 self.dirs.insert((e.item, e.path), path);
@@ -160,6 +310,9 @@ impl Incoming {
     }
 
     pub fn data(&mut self, bytes: &[u8]) -> Result<()> {
+        if self.again {
+            return Err(Error::Protocol);
+        }
         let c = self.current.as_mut().ok_or(Error::Protocol)?;
         self.received += bytes.len() as u64;
         c.left = c.left.checked_sub(bytes.len() as u64).ok_or(Error::Protocol)?;
@@ -167,19 +320,26 @@ impl Incoming {
             return Err(Error::Protocol);
         }
         c.hash.update(bytes);
-        c.file.write_all(bytes).map_err(Error::write)
+        c.file.write_all(bytes).map_err(Error::write)?;
+        // La date du journal dit quand ce transfert a bougé pour la dernière fois.
+        if self.touched.elapsed() > Duration::from_secs(60) {
+            self.touched = Instant::now();
+            let _ = self.journal.set_modified(SystemTime::now());
+        }
+        Ok(())
     }
 
     pub fn file_end(&mut self, expected: &[u8]) -> Result<()> {
         let c = self.current.take().ok_or(Error::Protocol)?;
         let expected: [u8; 32] = expected.try_into().map_err(|_| Error::Protocol)?;
-        if c.left != 0 || c.hash.finalize() != blake3::Hash::from(expected) {
+        let found = c.hash.finalize();
+        if self.again || c.left != 0 || found != blake3::Hash::from(expected) {
             return Err(Error::Corrupt);
         }
         if let Some(t) = c.modified.and_then(|s| UNIX_EPOCH.checked_add(Duration::from_secs(s))) {
             let _ = c.file.set_modified(t);
         }
-        Ok(())
+        self.note(&Note::Hash(found.to_hex().to_string()))
     }
 
     /// Tout est là et vérifié : on publie dans Téléchargements.
@@ -226,7 +386,7 @@ mod tests {
     }
 
     fn offer(items: u32, entries: u64, bytes: u64) -> Offer {
-        Offer { label: "x".into(), items, entries, bytes }
+        Offer { label: "x".into(), items, entries, bytes, key: "clé".into(), resume: false }
     }
 
     fn file(item: u32, path: &[&str], size: u64) -> Entry {
@@ -329,8 +489,65 @@ mod tests {
         fs::write(b.inbox.staging.join("7/x"), "moitié").unwrap();
         fs::create_dir(b.dl.join(".skydrop-3.partial")).unwrap();
         fs::write(b.dl.join("à moi.partial"), "garder").unwrap();
-        b.inbox.clean();
-        assert!(!b.inbox.staging.exists());
+        b.inbox.clean(true);
+        assert!(names(&b.inbox.staging).is_empty());
         assert_eq!(names(&b.dl), ["à moi.partial"]);
+    }
+
+    /// Reçoit un dossier jusqu'au milieu du second fichier.
+    fn half(b: &Bench) -> Incoming {
+        let mut i = b.inbox.begin(offer(1, 3, 9)).unwrap();
+        i.entry(dir(&["d"])).unwrap();
+        put(&mut i, file(0, &["d", "un"], 3), b"abc");
+        i.entry(file(0, &["d", "deux"], 6)).unwrap();
+        i.data(b"123").unwrap();
+        i
+    }
+
+    #[test]
+    fn reprise_apres_fermeture() {
+        let b = bench();
+        half(&b).keep();
+        b.inbox.clean(true);
+        let mut i = b.inbox.begin(offer(1, 3, 9)).unwrap();
+        assert_eq!((i.resume(), i.received()), ((2, 3), 6));
+        i.entry(file(0, &["d", "deux"], 6)).unwrap();
+        i.data(b"456").unwrap();
+        i.file_end(blake3::hash(b"123456").as_bytes()).unwrap();
+        i.finish().unwrap();
+        assert_eq!(fs::read(b.dl.join("d/deux")).unwrap(), b"123456");
+        assert_eq!(names(&b.dl.join("d")), ["deux", "un"]);
+        assert!(names(&b.inbox.staging).is_empty());
+    }
+
+    #[test]
+    fn un_debut_abime_n_est_pas_repris() {
+        let b = bench();
+        half(&b).keep();
+        let root = b.inbox.staging.join(slot("clé"));
+        fs::write(root.join("0/d/un"), "abX").unwrap();
+        assert_eq!(b.inbox.begin(offer(1, 3, 9)).unwrap().resume(), (0, 0));
+
+        // Abîmé dans le fichier en cours : l'empreinte finale le voit.
+        half(&b).keep();
+        fs::write(root.join("0/d/deux"), "12X").unwrap();
+        let mut i = b.inbox.begin(offer(1, 3, 9)).unwrap();
+        assert_eq!(i.resume(), (2, 3));
+        i.entry(file(0, &["d", "deux"], 6)).unwrap();
+        i.data(b"456").unwrap();
+        assert_eq!(i.file_end(blake3::hash(b"123456").as_bytes()), Err(Error::Corrupt));
+        drop(i);
+        assert!(names(&b.dl).is_empty() && names(&b.inbox.staging).is_empty());
+    }
+
+    #[test]
+    fn un_debut_trop_vieux_est_efface() {
+        let b = bench();
+        half(&b).keep();
+        let journal = b.inbox.staging.join(slot("clé")).join(JOURNAL);
+        let old = SystemTime::now() - KEEP - Duration::from_secs(5);
+        File::options().append(true).open(journal).unwrap().set_modified(old).unwrap();
+        b.inbox.clean(false);
+        assert!(names(&b.inbox.staging).is_empty());
     }
 }

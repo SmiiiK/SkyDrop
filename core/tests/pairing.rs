@@ -47,6 +47,10 @@ async fn seul_l_ordinateur_relie_peut_envoyer() {
     b.engine.send(vec![b.file("x.txt", b"x")]);
     let t = b.finished().await;
     assert_eq!(t.error, Some(Error::NotPaired.to_string()));
+    // Même règle pour un texte.
+    assert!(intruder.engine.send_text("coucou").await.is_err());
+    assert_eq!(b.engine.send_text("coucou").await, Err(Error::NotPaired));
+    assert!(a.engine.note().is_none() && b.engine.note().is_none());
     a.assert_nothing_left();
     b.assert_nothing_left();
     let _ = &mut a;

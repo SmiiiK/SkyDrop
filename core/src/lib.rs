@@ -13,5 +13,5 @@ mod pairing;
 mod tls;
 mod wire;
 
-pub use engine::{Config, Direction, Engine, Event, Events, Phase, Snapshot, Transfer, DEFAULT_PORT};
+pub use engine::{Config, Direction, Engine, Event, Events, Note, Phase, Snapshot, Transfer, DEFAULT_PORT};
 pub use error::Error;

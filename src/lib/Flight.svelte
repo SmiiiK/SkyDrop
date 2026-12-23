@@ -2,7 +2,7 @@
   // L'écran principal : relie les vrais transferts à la scène.
   import { onMount } from "svelte";
   import Actors from "./Actors.svelte";
-  import { ratio, size, type Snapshot, type Transfer } from "./api";
+  import { ratio, remaining, speed, type Snapshot, type Transfer } from "./api";
   import type { Stage } from "./stage";
 
   type Props = {
@@ -11,8 +11,10 @@
     onreveal: (id: number) => void;
     onforget: () => void;
     onaddress: (address: string) => Promise<void>;
+    /** Une feuille occupe le milieu : on ne dessine pas la zone dessous. */
+    covered?: boolean;
   };
-  let { peer, oncancel, onreveal, onforget, onaddress }: Props = $props();
+  let { covered = false, peer, oncancel, onreveal, onforget, onaddress }: Props = $props();
 
   /** Un fichier envoyé plus vite que ça a droit à la version courte. */
   const SHORT = 1500;
@@ -28,6 +30,10 @@
   let addressError = $state("");
   let droppedAt: { x: number; y: number } | undefined;
   let began = 0;
+  /** Vitesse très lissée, pour un temps restant stable. */
+  let pace = 0;
+  let paced = 0;
+  let left = $state(0);
   let fade: ReturnType<typeof setTimeout> | undefined;
 
   const over = (t: Transfer) => t.phase === "done" || t.phase === "failed";
@@ -61,6 +67,7 @@
     settled = false;
     landed = false;
     began = performance.now();
+    pace = paced = left = 0;
     stage?.begin(t.direction, t.direction === "send" ? droppedAt : undefined);
     droppedAt = undefined;
     follow(t);
@@ -68,7 +75,22 @@
 
   function follow(t: Transfer) {
     stage?.progress(ratio(t));
+    estimate(t);
     if (over(t)) stage?.finish(t.phase === "done", performance.now() - began < SHORT);
+  }
+
+  function estimate(t: Transfer) {
+    const now = performance.now();
+    if (t.phase !== "active" || t.speed <= 0) {
+      pace = paced = left = 0;
+      return;
+    }
+    const dt = paced ? (now - paced) / 1000 : 0;
+    pace = pace ? pace + (t.speed - pace) * (1 - Math.exp(-dt / 5)) : t.speed;
+    paced = now;
+    const seconds = (t.total - t.done) / pace;
+    // Inutile pour ce qui sera fini avant d'avoir été lu.
+    if (left || (now - began > 1500 && seconds > 8)) left = seconds;
   }
 
   function onsettled() {
@@ -109,8 +131,9 @@
       return `Bien arrivé sur ${peer.name}${note}`;
     }
     if (t.phase === "verifying") return "Vérification…";
+    if (t.phase === "waiting") return "Connexion perdue, reprise dès que possible";
     if (t.phase !== "active") return "Préparation…";
-    return `${percent} % · ${size(t.speed)}/s`;
+    return `${percent} % · ${speed(t.speed)}${left > 3 ? ` · ${remaining(left)}` : ""}`;
   });
 </script>
 
@@ -122,7 +145,7 @@
 <Actors items={shown?.items ?? 1} onlanded={(y) => (landed = y)} {onsettled} ready={(s) => (stage = s)} />
 
 {#if !shown}
-  <div class={["zone", { dragging }]}>
+  <div class={["zone", { dragging }]} style:visibility={covered && !dragging ? "hidden" : undefined}>
     {#if peer.refused}
       <strong>{peer.name} ne reconnaît plus cet ordinateur</strong>
       <button class="pill" onclick={onforget}>Relier à nouveau</button>
@@ -297,7 +320,7 @@
 
   footer small {
     position: absolute;
-    right: 0;
+    left: 0;
     bottom: 10px;
   }
 

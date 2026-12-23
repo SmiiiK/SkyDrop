@@ -4,7 +4,7 @@
 mod notify;
 mod tray;
 
-use skydrop_core::{Config, DEFAULT_PORT, Direction, Engine, Event, Events, Phase, Snapshot, Transfer};
+use skydrop_core::{Config, DEFAULT_PORT, Direction, Engine, Event, Events, Note, Phase, Snapshot, Transfer};
 use std::collections::{BTreeMap, HashMap};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -71,6 +71,38 @@ async fn reveal(app: AppHandle, id: u64) {
     show_received(&app, id);
 }
 
+// ---- Texte ---------------------------------------------------------------------
+
+#[tauri::command]
+fn note(app: State<App>) -> Option<Note> {
+    app.engine.note()
+}
+
+/// Lu ici, au moment du clic : la page ne voit jamais le presse-papiers.
+#[tauri::command]
+async fn send_clipboard(app: State<'_, App>) -> Result<(), String> {
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+    // Windows marque les fins de ligne autrement.
+    app.engine.send_text(&text.replace("\r\n", "\n")).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn copy_note(app: State<App>, id: u64) -> Result<(), String> {
+    let Some(text) = app.engine.note_text(id) else { return Ok(()) };
+    #[cfg(windows)]
+    let text = text.replace('\n', "\r\n");
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.set_text(text))
+        .map_err(|_| "Impossible de copier. Réessaie.".to_string())?;
+    app.engine.drop_note(id);
+    Ok(())
+}
+
+#[tauri::command]
+fn drop_note(app: State<App>, id: u64) {
+    app.engine.drop_note(id);
+}
+
 /// Ouvre Téléchargements avec les fichiers reçus sélectionnés.
 fn show_received(app: &AppHandle, id: u64) {
     let state = app.state::<App>();
@@ -131,6 +163,14 @@ fn forward(app: AppHandle, mut events: Events) {
             Event::State => {
                 let _ = app.emit("state", state.engine.snapshot());
             }
+            Event::Note(n) => {
+                let _ = app.emit("note", &n);
+                // Le contenu n'est pas montré : c'est peut-être un mot de passe.
+                if !window(&app).is_some_and(|w| w.is_focused().unwrap_or(false)) {
+                    let peer = state.engine.snapshot().peer.map(|p| p.name).unwrap_or_default();
+                    notify::show(&app, n.id, &format!("Texte reçu de {peer}"), "Clique pour le copier.");
+                }
+            }
             Event::Transfer(t) => {
                 let over = matches!(t.phase, Phase::Done | Phase::Failed);
                 let known = {
@@ -141,7 +181,8 @@ fn forward(app: AppHandle, mut events: Events) {
                     } else {
                         live.insert(t.id, t.clone());
                     }
-                    if live.is_empty() {
+                    // En attente de reprise, l'ordinateur a le droit de s'endormir.
+                    if live.values().all(|t| t.phase == Phase::Waiting) {
                         awake = None;
                     } else if awake.is_none() {
                         awake = keepawake::Builder::default()
@@ -238,7 +279,8 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         .invoke_handler(tauri::generate_handler![
-            snapshot, transfers, pair, new_code, forget, set_address, cancel, reveal
+            snapshot, transfers, pair, new_code, forget, set_address, cancel, reveal, note, send_clipboard,
+            copy_note, drop_note
         ])
         .setup(setup)
         .on_window_event(|w, event| match event {

@@ -12,6 +12,14 @@ pub struct Parcel {
     /// Raccourcis présents dans les dossiers, qui ne sont pas envoyés.
     pub skipped: u32,
     entries: Vec<(Entry, PathBuf)>,
+    print: blake3::Hasher,
+}
+
+/// Endroit où reprendre : éléments déjà complets, puis octets du suivant.
+#[derive(Clone, Copy, Default)]
+pub struct Start {
+    pub entries: u64,
+    pub offset: u64,
 }
 
 fn modified(m: &Metadata) -> Option<u64> {
@@ -32,9 +40,10 @@ pub fn label(paths: &[PathBuf]) -> String {
 /// Parcourt ce qui a été déposé. Ne lit aucun contenu.
 pub fn pack(paths: &[PathBuf]) -> Result<Parcel> {
     let mut p = Parcel {
-        offer: Offer { label: label(paths), items: paths.len() as u32, entries: 0, bytes: 0 },
+        offer: Offer { label: label(paths), items: paths.len() as u32, entries: 0, bytes: 0, key: String::new(), resume: false },
         skipped: 0,
         entries: vec![],
+        print: blake3::Hasher::new(),
     };
     for (item, path) in paths.iter().enumerate() {
         // Un raccourci déposé directement est suivi : c'est ce qu'on a voulu envoyer.
@@ -45,21 +54,29 @@ pub fn pack(paths: &[PathBuf]) -> Result<Parcel> {
         return Err(Error::Nothing);
     }
     p.offer.entries = p.entries.len() as u64;
+    p.offer.key = p.print.finalize().to_hex().to_string();
     Ok(p)
 }
 
 impl Parcel {
     fn add(&mut self, item: u32, name: Vec<String>, path: PathBuf, meta: &Metadata) -> Result<()> {
+        // Même fichier, même taille, même date à la nanoseconde : même envoi.
+        let date = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        let print = format!("{item}\0{name:?}\0{path:?}\0{}\0{}\0{date}\n", meta.is_dir(), meta.len());
         if meta.is_file() {
+            self.print.update(print.as_bytes());
             self.offer.bytes += meta.len();
             let kind = EntryKind::File { size: meta.len(), modified: modified(meta) };
             self.entries.push((Entry { item, path: name, kind }, path));
         } else if meta.is_dir() {
             let unreadable = |_| Error::SourceRead(display(&path));
-            let children = fs::read_dir(&path).map_err(unreadable)?;
+            self.print.update(format!("{item}\0{name:?}\0{path:?}\n").as_bytes());
+            let children: std::io::Result<Vec<_>> = fs::read_dir(&path).map_err(unreadable)?.collect();
+            let mut children = children.map_err(unreadable)?;
+            // Toujours le même ordre, sans quoi une reprise serait impossible.
+            children.sort_by_key(|c| c.file_name());
             self.entries.push((Entry { item, path: name.clone(), kind: EntryKind::Dir }, path.clone()));
             for child in children {
-                let child = child.map_err(unreadable)?;
                 let file_name = child.file_name().to_string_lossy().into_owned();
                 if file_name == ".DS_Store" {
                     continue;
@@ -75,9 +92,19 @@ impl Parcel {
         Ok(())
     }
 
-    /// Produit tout le flux à envoyer. `emit` renvoie faux pour arrêter.
-    pub fn stream(&self, mut emit: impl FnMut(Vec<u8>) -> bool) -> Result<()> {
-        for (entry, path) in &self.entries {
+    /// Octets déjà arrivés quand on reprend à `start`.
+    pub fn bytes_before(&self, start: Start) -> u64 {
+        let size = |(e, _): &(Entry, PathBuf)| match e.kind {
+            EntryKind::File { size, .. } => size,
+            EntryKind::Dir => 0,
+        };
+        self.entries.iter().take(start.entries as usize).map(size).sum::<u64>() + start.offset
+    }
+
+    /// Produit le flux à envoyer depuis `start`. `emit` renvoie faux pour arrêter.
+    pub fn stream(&self, start: Start, mut emit: impl FnMut(Vec<u8>) -> bool) -> Result<()> {
+        let mut offset = start.offset;
+        for (entry, path) in self.entries.iter().skip(start.entries as usize) {
             if !emit(encode_json(Kind::Entry, entry)) {
                 return Ok(());
             }
@@ -85,7 +112,24 @@ impl Parcel {
             let read_error = |_| Error::SourceRead(display(path));
             let mut file = File::open(path).map_err(read_error)?;
             let mut hash = blake3::Hasher::new();
-            let mut left = size;
+            // Reprise : le début est relu sans être renvoyé, pour que l'empreinte
+            // finale couvre toujours le fichier entier.
+            let mut known = std::mem::take(&mut offset).min(size);
+            let mut left = size - known;
+            let mut buf = vec![0; if known > 0 { 1024 * 1024 } else { 0 }];
+            let mut turn = 0;
+            while known > 0 {
+                let n = known.min(buf.len() as u64) as usize;
+                file.read_exact(&mut buf[..n]).map_err(|_| Error::SourceChanged(display(path)))?;
+                hash.update(&buf[..n]);
+                known -= n as u64;
+                turn += 1;
+                // Signale qu'on est là, et s'arrête si plus personne n'écoute.
+                if turn % 64 == 0 && !emit(encode(Kind::Beat, &[])) {
+                    return Ok(());
+                }
+            }
+            drop(buf);
             while left > 0 {
                 let n = left.min(CHUNK as u64) as usize;
                 // L'en-tête est écrit directement devant les données : aucune copie.
@@ -127,7 +171,7 @@ mod tests {
             fs::write(&path, vec![7; CHUNK * 3]).unwrap();
             let parcel = pack(std::slice::from_ref(&path)).unwrap();
             let mut n = 0;
-            let r = parcel.stream(|_| {
+            let r = parcel.stream(Start::default(), |_| {
                 n += 1;
                 if n == 2 {
                     let f = fs::OpenOptions::new().write(true).open(&path).unwrap();

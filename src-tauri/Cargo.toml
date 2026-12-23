@@ -7,6 +7,7 @@ edition.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+arboard = { version = "3.6", default-features = false }
 keepawake = "0.6"
 skydrop-core = { path = "../core" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }

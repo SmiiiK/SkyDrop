@@ -3,11 +3,11 @@
 use crate::discovery::{Change, Discovery, Found, clean_name};
 use crate::error::{Error, Result};
 use crate::identity::{Fingerprint, Identity, Peer, fingerprint};
-use crate::inbox::Inbox;
-use crate::outbox;
+use crate::inbox::{self, Inbox, Incoming, KEEP};
+use crate::outbox::{self, Parcel, Start};
 use crate::pairing::{CODE_LIFE, Channel, CodeSlot, Handshake};
 use crate::tls;
-use crate::wire::{self, Kind, MAX_FRAME, MAX_HELLO, Offer, Reply, Request, encode, encode_json};
+use crate::wire::{self, CHUNK, Kind, MAX_FRAME, MAX_HELLO, MAX_TEXT, Offer, Reply, Request, encode, encode_json};
 use serde::Serialize;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::{HashMap, HashSet};
@@ -59,6 +59,8 @@ pub enum Phase {
     Queued,
     Preparing,
     Active,
+    /// Coupé, en attendant de reprendre là où il en était.
+    Waiting,
     Verifying,
     Done,
     Failed,
@@ -106,10 +108,18 @@ pub struct Snapshot {
     pub code: Option<String>,
 }
 
+/// Un texte reçu, dont on ne montre que le début.
+#[derive(Clone, Debug, Serialize)]
+pub struct Note {
+    pub id: u64,
+    pub preview: String,
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     State,
     Transfer(Transfer),
+    Note(Note),
 }
 
 pub type Events = mpsc::UnboundedReceiver<Event>;
@@ -128,6 +138,23 @@ struct State {
     code_timer: Option<AbortHandle>,
     cancels: HashMap<u64, watch::Sender<bool>>,
     route: Option<SocketAddr>,
+    /// Réceptions en cours, avec de quoi remplacer une connexion morte.
+    receiving: HashMap<String, watch::Sender<bool>>,
+    /// Réceptions coupées qui attendent de reprendre.
+    parked: HashMap<String, Parked>,
+    /// Réceptions finies : vrai si tout est arrivé, faux si on a annulé ici.
+    /// Répond à un expéditeur qui n'a pas eu le temps de l'apprendre.
+    settled: HashMap<String, bool>,
+    /// Envois annulés dont l'autre côté garde peut-être encore le début.
+    abandoned: HashSet<String>,
+    note: Option<(u64, String)>,
+}
+
+struct Parked {
+    token: u64,
+    transfer: Transfer,
+    cancel: watch::Receiver<bool>,
+    incoming: Option<Incoming>,
 }
 
 struct Job {
@@ -205,12 +232,21 @@ impl Engine {
             cfg,
         }));
         let e = engine.clone();
-        spawn_blocking(move || e.0.inbox.clean()).await.map_err(std::io::Error::other)?;
+        spawn_blocking(move || e.0.inbox.clean(true)).await.map_err(std::io::Error::other)?;
         tokio::spawn(engine.clone().accept_loop(listener, acceptor));
         tokio::spawn(engine.clone().presence_loop());
         tokio::spawn(engine.clone().send_loop(jobs_rx));
+        tokio::spawn(engine.clone().clean_loop());
         engine.start_discovery();
         Ok((engine, events_rx))
+    }
+
+    async fn clean_loop(self) {
+        loop {
+            sleep(Duration::from_secs(3600)).await;
+            let e = self.clone();
+            let _ = spawn_blocking(move || e.0.inbox.clean(false)).await;
+        }
     }
 
     fn start_discovery(&self) {
@@ -369,9 +405,11 @@ impl Engine {
     async fn serve(&self, conn: Conn, from: IpAddr) {
         let Some(channel) = channel(&conn, &self.0.identity, false) else { return };
         let (mut r, mut w) = tokio::io::split(conn);
-        let Ok(Ok(request)) = timeout(HANDSHAKE, wire::expect::<_, Request>(&mut r, MAX_HELLO)).await
-        else {
-            return;
+        let request = match timeout(HANDSHAKE, wire::expect::<_, Request>(&mut r, MAX_HELLO)).await {
+            Ok(Ok(request)) => request,
+            // Sans doute une autre version de Skydrop : autant le dire.
+            Ok(Err(e @ Error::Protocol)) => return fault(&mut r, &mut w, &e).await,
+            _ => return,
         };
         let theirs = channel.client;
         let result = match request {
@@ -386,6 +424,14 @@ impl Engine {
                 self.serve_presence(&mut r, &mut w, theirs, clean_name(&name), SocketAddr::new(from, port)).await
             }
             Request::Send(offer) => self.receive(&mut r, &mut w, offer).await,
+            Request::Abandon { key } => {
+                self.serve_abandon(&inbox::slot(&key)).await;
+                wire::send(&mut w, &Reply::Done).await
+            }
+            Request::Text { bytes } => {
+                let job = self.serve_text(&mut r, &mut w, bytes as usize);
+                timeout(HANDSHAKE, job).await.unwrap_or(Err(Error::Disconnected))
+            }
         };
         if let Err(e) = result {
             fault(&mut r, &mut w, &e).await;
@@ -650,6 +696,7 @@ impl Engine {
         {
             let mut s = lock(&self.0.state);
             s.peer = None;
+            s.note = None;
             Peer::delete(&self.0.cfg.data_dir);
             for c in s.cancels.values() {
                 let _ = c.send(true);
@@ -741,26 +788,133 @@ impl Engine {
         };
         t.total = parcel.offer.bytes;
         t.skipped = parcel.skipped;
-        let (mut r, mut w) = tokio::io::split(conn);
-        wire::send(&mut w, &Request::Send(parcel.offer.clone())).await?;
-        let Reply::Ready =
-            timeout(HANDSHAKE, wire::expect(&mut r, MAX_HELLO)).await.map_err(|_| Error::Disconnected)??
-        else {
-            return Err(Error::Protocol);
+        let parcel = Arc::new(parcel);
+        lock(&self.0.state).abandoned.remove(&parcel.offer.key);
+
+        let mut link = Link { started: false, ended: false, resumed: false };
+        let mut conn = Ok(conn);
+        let mut restarted = false;
+        let mut lost = Instant::now();
+        loop {
+            let result = match conn {
+                Ok(c) => {
+                    let (r, w) = tokio::io::split(c);
+                    self.send_once(r, w, &parcel, t, &cancel, &mut link).await
+                }
+                Err(e) => Err(e),
+            };
+            match result {
+                // Le début gardé là-bas ne valait plus rien : on repart de zéro.
+                Err(Error::Corrupt) if link.resumed && !restarted => restarted = true,
+                Err(Error::Disconnected | Error::Offline) if link.started => {
+                    if t.phase != Phase::Waiting {
+                        (t.phase, t.speed, lost) = (Phase::Waiting, 0.0, Instant::now());
+                        self.emit(t);
+                    } else if lost.elapsed() > KEEP {
+                        return Err(Error::Disconnected);
+                    }
+                    let pause = if lost.elapsed() < Duration::from_secs(60) { 1 } else { 5 };
+                    tokio::select! {
+                        _ = sleep(Duration::from_secs(pause).min(self.0.cfg.stall)) => {}
+                        _ = cancelled(&mut cancel) => {
+                            self.abandon(&parcel.offer.key);
+                            return Err(Error::Cancelled);
+                        }
+                    }
+                }
+                Err(Error::Cancelled) if link.started => {
+                    self.abandon(&parcel.offer.key);
+                    return Err(Error::Cancelled);
+                }
+                r => return r,
+            }
+            conn = tokio::select! {
+                r = self.dial_peer() => r.map(|c| c.0),
+                _ = cancelled(&mut cancel) => Err(Error::Cancelled),
+            };
+        }
+    }
+
+    /// Prévient l'autre côté, dès que possible, qu'un envoi ne reprendra pas.
+    fn abandon(&self, key: &str) {
+        lock(&self.0.state).abandoned.insert(key.to_owned());
+        let (e, key) = (self.clone(), key.to_owned());
+        let start = Instant::now();
+        self.0.handle.spawn(async move {
+            while start.elapsed() < KEEP {
+                let conn = e.dial_peer().await;
+                // Le même fichier a pu être renvoyé entre-temps.
+                if !lock(&e.0.state).abandoned.contains(&key) || matches!(conn, Err(Error::NotPaired)) {
+                    return;
+                }
+                if let Ok((conn, _)) = conn {
+                    let (mut r, mut w) = tokio::io::split(conn);
+                    let told = async {
+                        wire::send(&mut w, &Request::Abandon { key: key.clone() }).await?;
+                        wire::expect::<_, Reply>(&mut r, MAX_HELLO).await
+                    };
+                    if !matches!(timeout(HANDSHAKE, told).await, Err(_) | Ok(Err(Error::Disconnected))) {
+                        lock(&e.0.state).abandoned.remove(&key);
+                        return;
+                    }
+                }
+                sleep(Duration::from_secs(5).min(e.0.cfg.stall)).await;
+            }
+        });
+    }
+
+    /// Une connexion, du début ou de là où la précédente s'est arrêtée.
+    async fn send_once(
+        &self,
+        mut r: Reader,
+        mut w: Writer,
+        parcel: &Arc<Parcel>,
+        t: &mut Transfer,
+        cancel: &watch::Receiver<bool>,
+        link: &mut Link,
+    ) -> Result<()> {
+        let mut cancel = cancel.clone();
+        let stop = cancel.clone();
+        let stall = self.0.cfg.stall;
+        let offer = Offer { resume: link.started, ..parcel.offer.clone() };
+        wire::send(&mut w, &Request::Send(offer)).await?;
+        // L'autre côté relit peut-être un long début : il fait signe entre-temps.
+        let answer = async {
+            loop {
+                let frame = timeout(HANDSHAKE.max(stall), wire::read(&mut r, MAX_HELLO)).await;
+                match frame.map_err(|_| Error::Disconnected)?? {
+                    (Kind::Beat, _) => {}
+                    (Kind::Json, body) => return wire::parse::<Reply>(&body),
+                    (Kind::Fault, body) => return Err(wire::remote_fault(&body)),
+                    _ => return Err(Error::Protocol),
+                }
+            }
         };
+        let answer = tokio::select! {
+            a = answer => a?,
+            _ = cancelled(&mut cancel) => return Err(Error::Cancelled),
+        };
+        let start = match answer {
+            // Tout était arrivé, seule la confirmation s'était perdue.
+            Reply::Done => return Ok(()),
+            Reply::Ready { known: false, .. } if link.ended => return Err(Error::DisconnectedAtEnd),
+            Reply::Ready { entries, offset, .. } => Start { entries, offset },
+            _ => return Err(Error::Protocol),
+        };
+        t.done = parcel.bytes_before(start).min(t.total);
+        *link = Link { started: true, ended: false, resumed: t.done > 0 };
         t.phase = Phase::Active;
         self.emit(t);
 
         // Le disque et le hachage travaillent sur leur propre fil d'exécution.
         let (tx, mut rx) = mpsc::channel::<Result<Vec<u8>>>(PIPELINE);
+        let source = parcel.clone();
         spawn_blocking(move || {
-            if let Err(e) = parcel.stream(|f| tx.blocking_send(Ok(f)).is_ok()) {
+            if let Err(e) = source.stream(start, |f| tx.blocking_send(Ok(f)).is_ok()) {
                 let _ = tx.blocking_send(Err(e));
             }
         });
         let ended = AtomicBool::new(false);
-        let stall = self.0.cfg.stall;
-        let stop = job.cancel.clone();
         let writer = async {
             loop {
                 let next = timeout(stall / 5, rx.recv()).await;
@@ -786,7 +940,7 @@ impl Engine {
             ended.store(true, Relaxed);
             pending().await
         };
-        let mut meter = Meter::new();
+        let mut meter = Meter::new(t.done);
         let reader = async {
             loop {
                 let (kind, body) =
@@ -807,11 +961,8 @@ impl Engine {
             }
         };
         tokio::pin!(reader, writer);
-        tokio::select! {
-            r = &mut reader => match r {
-                Err(Error::Disconnected) if ended.load(Relaxed) => Err(Error::DisconnectedAtEnd),
-                r => r,
-            },
+        let result = tokio::select! {
+            r = &mut reader => r,
             e = &mut writer => {
                 // L'autre côté a peut-être expliqué pourquoi il a raccroché.
                 match timeout(LINGER, &mut reader).await {
@@ -824,20 +975,125 @@ impl Engine {
                 let _ = timeout(LINGER, &mut writer).await;
                 Err(Error::Cancelled)
             }
+        };
+        link.ended = ended.load(Relaxed);
+        result
+    }
+
+    /// Réserve cet envoi. Si une ancienne connexion le reçoit encore sans savoir
+    /// qu'elle est morte, elle cède la place.
+    async fn claim(&self, slot: &str) -> Result<watch::Receiver<bool>> {
+        let start = Instant::now();
+        loop {
+            {
+                let mut s = lock(&self.0.state);
+                match s.receiving.get(slot) {
+                    Some(old) => {
+                        let _ = old.send(true);
+                    }
+                    None => {
+                        let (tx, rx) = watch::channel(false);
+                        s.receiving.insert(slot.to_owned(), tx);
+                        return Ok(rx);
+                    }
+                }
+            }
+            if start.elapsed() > HANDSHAKE {
+                return Err(Error::Disconnected);
+            }
+            sleep(Duration::from_millis(20)).await;
         }
     }
 
+    async fn serve_abandon(&self, slot: &str) {
+        if self.claim(slot).await.is_err() {
+            return;
+        }
+        let parked = lock(&self.0.state).parked.remove(slot);
+        if let Some(p) = parked {
+            let _ = spawn_blocking(move || drop(p.incoming)).await;
+            self.close(p.transfer, Err(Error::PeerCancelled));
+        }
+        let (e, dir) = (self.clone(), slot.to_owned());
+        let _ = spawn_blocking(move || e.0.inbox.discard(&dir)).await;
+        lock(&self.0.state).receiving.remove(slot);
+    }
+
     async fn receive(&self, r: &mut Reader, w: &mut Writer, offer: Offer) -> Result<()> {
-        let label = clean_name(&offer.label);
-        let (mut t, mut cancel) = self.new_transfer(Direction::Receive, label, offer.items);
+        let slot = inbox::slot(&offer.key);
+        let mut kicked = self.claim(&slot).await?;
+        let result = self.receive_claimed(r, w, offer, &slot, &mut kicked).await;
+        lock(&self.0.state).receiving.remove(&slot);
+        result
+    }
+
+    async fn receive_claimed(
+        &self,
+        r: &mut Reader,
+        w: &mut Writer,
+        offer: Offer,
+        slot: &str,
+        kicked: &mut watch::Receiver<bool>,
+    ) -> Result<()> {
+        let (settled, parked) = {
+            let mut s = lock(&self.0.state);
+            (s.settled.remove(slot).filter(|_| offer.resume), s.parked.remove(slot))
+        };
+        match settled {
+            Some(true) => {
+                lock(&self.0.state).settled.insert(slot.to_owned(), true);
+                return wire::send(w, &Reply::Done).await;
+            }
+            Some(false) => return Err(Error::Cancelled),
+            None => {}
+        }
+        let known = parked.is_some();
+        let (mut t, mut cancel, held) = match parked {
+            Some(p) => (p.transfer, p.cancel, p.incoming),
+            None => {
+                let (t, c) = self.new_transfer(Direction::Receive, clean_name(&offer.label), offer.items);
+                (t, c, None)
+            }
+        };
         t.total = offer.bytes;
         t.phase = Phase::Active;
         self.emit(&t);
-        let result = self.run_receive(r, w, offer, &mut t, &mut cancel).await;
+
+        let (result, rest) = match self.open_parcel(w, offer, held, known).await {
+            Ok(i) => {
+                t.done = i.received();
+                self.emit(&t);
+                self.run_receive(r, w, i, &mut t, &mut cancel, kicked).await
+            }
+            Err(e) => (Err(e), None),
+        };
+        match (&result, rest) {
+            (Err(Error::Disconnected), rest) => {
+                t.done = rest.as_ref().map_or(0, Incoming::received);
+                self.park(slot, t, cancel, rest);
+                return Ok(());
+            }
+            // L'autre côté va tout renvoyer : même transfert, depuis le début.
+            (Err(Error::Corrupt), Some(i)) if i.resumed() => {
+                let _ = spawn_blocking(move || drop(i)).await;
+                t.done = 0;
+                self.park(slot, t, cancel, None);
+                return Err(Error::Corrupt);
+            }
+            (_, rest) => {
+                // Attend que tout soit effacé avant de l'annoncer.
+                let _ = spawn_blocking(move || drop(rest)).await;
+            }
+        }
         let reply = match &result {
             Ok(_) => wire::send(w, &Reply::Done).await,
             Err(e) => Err(e.clone()),
         };
+        match &result {
+            Ok(_) => self.settle(slot, true),
+            Err(Error::Cancelled) => self.settle(slot, false),
+            Err(_) => {}
+        }
         self.close(t, result);
         // Le fichier est arrivé : que « Terminé » se perde en route n'y change rien.
         match reply {
@@ -846,41 +1102,136 @@ impl Engine {
         }
     }
 
+    fn settle(&self, slot: &str, arrived: bool) {
+        let mut s = lock(&self.0.state);
+        if s.settled.len() > 500 {
+            s.settled.clear();
+        }
+        s.settled.insert(slot.to_owned(), arrived);
+    }
+
+    /// Prépare le dossier d'attente et dit à l'autre côté d'où reprendre.
+    async fn open_parcel(
+        &self,
+        w: &mut Writer,
+        offer: Offer,
+        held: Option<Incoming>,
+        known: bool,
+    ) -> Result<Incoming> {
+        let mut incoming = match held {
+            Some(i) => i,
+            None => {
+                let e = self.clone();
+                let mut open = spawn_blocking(move || e.0.inbox.begin(offer));
+                let mut beat = interval(self.0.cfg.stall / 5);
+                loop {
+                    tokio::select! {
+                        r = &mut open => break r.map_err(|_| Error::Protocol)??,
+                        _ = beat.tick() => {
+                            let _ = wire::write(w, &encode(Kind::Beat, &[])).await;
+                        }
+                    }
+                }
+            }
+        };
+        let (entries, offset) = incoming.resume();
+        let known = known || entries > 0 || offset > 0;
+        // Un échec se verra en lecture, avec de quoi reprendre plus tard.
+        let _ = wire::send(w, &Reply::Ready { known, entries, offset }).await;
+        Ok(incoming)
+    }
+
+    /// Met de côté une réception coupée, prête à reprendre.
+    fn park(&self, slot: &str, mut t: Transfer, cancel: watch::Receiver<bool>, incoming: Option<Incoming>) {
+        t.phase = Phase::Waiting;
+        t.speed = 0.0;
+        self.emit(&t);
+        let token = self.0.next_id.fetch_add(1, Relaxed);
+        let parked = Parked { token, transfer: t, cancel: cancel.clone(), incoming };
+        lock(&self.0.state).parked.insert(slot.to_owned(), parked);
+        tokio::spawn(self.clone().watch_parked(slot.to_owned(), token, cancel));
+    }
+
+    async fn watch_parked(self, slot: String, token: u64, mut cancel: watch::Receiver<bool>) {
+        let grace = self.0.cfg.stall * 2;
+        // L'autre ordinateur est revenu mais ne reprend pas : Skydrop y a sans
+        // doute été relancé. On cesse d'attendre, en gardant le début reçu.
+        let ignored = async {
+            let mut since = None;
+            loop {
+                sleep(grace / 8).await;
+                match (lock(&self.0.state).online, since) {
+                    (false, _) => since = None,
+                    (true, None) => since = Some(Instant::now()),
+                    (true, Some(at)) if at.elapsed() > grace => return,
+                    _ => {}
+                }
+            }
+        };
+        let why = tokio::select! {
+            _ = cancelled(&mut cancel) => Error::Cancelled,
+            _ = sleep(KEEP) => Error::Disconnected,
+            _ = ignored => Error::Interrupted,
+        };
+        let parked = {
+            let mut s = lock(&self.0.state);
+            // Repris entre-temps : ce n'est plus notre affaire.
+            if s.parked.get(&slot).is_none_or(|p| p.token != token) {
+                return;
+            }
+            s.parked.remove(&slot)
+        };
+        let Some(Parked { transfer, incoming, .. }) = parked else { return };
+        if why == Error::Cancelled {
+            self.settle(&slot, false);
+        }
+        let keep = why == Error::Interrupted;
+        let _ = spawn_blocking(move || match incoming {
+            Some(i) if keep => i.keep(),
+            other => drop(other),
+        })
+        .await;
+        self.close(transfer, Err(why));
+    }
+
+    /// En cas d'échec, rend aussi ce qui a été reçu.
     async fn run_receive(
         &self,
         r: &mut Reader,
         w: &mut Writer,
-        offer: Offer,
+        mut incoming: Incoming,
         t: &mut Transfer,
         cancel: &mut watch::Receiver<bool>,
-    ) -> Result<Vec<PathBuf>> {
-        let e = self.clone();
-        let mut incoming =
-            spawn_blocking(move || e.0.inbox.begin(offer)).await.map_err(|_| Error::Protocol)??;
-        wire::send(w, &Reply::Ready).await?;
-
-        let written = Arc::new(AtomicU64::new(0));
+        kicked: &mut watch::Receiver<bool>,
+    ) -> (Result<Vec<PathBuf>>, Option<Incoming>) {
+        let written = Arc::new(AtomicU64::new(t.done));
         let sealing = Arc::new(AtomicBool::new(false));
         let (tx, mut rx) = mpsc::channel::<Result<wire::Frame>>(PIPELINE);
         let (count, seal) = (written.clone(), sealing.clone());
         let mut disk = spawn_blocking(move || {
-            loop {
-                let (kind, body) = rx.blocking_recv().unwrap_or(Err(Error::Cancelled))?;
-                match kind {
-                    Kind::Entry => incoming.entry(wire::parse(&body)?)?,
-                    Kind::Data => {
-                        incoming.data(&body)?;
-                        count.fetch_add(body.len() as u64, Relaxed);
+            let mut fill = || {
+                loop {
+                    let (kind, body) = rx.blocking_recv().unwrap_or(Err(Error::Cancelled))?;
+                    match kind {
+                        Kind::Entry => incoming.entry(wire::parse(&body)?)?,
+                        Kind::Data => {
+                            incoming.data(&body)?;
+                            count.fetch_add(body.len() as u64, Relaxed);
+                        }
+                        Kind::FileEnd => incoming.file_end(&body)?,
+                        Kind::End => return Ok(()),
+                        Kind::Beat => {}
+                        Kind::Fault => return Err(wire::remote_fault(&body)),
+                        _ => return Err(Error::Protocol),
                     }
-                    Kind::FileEnd => incoming.file_end(&body)?,
-                    Kind::End => {
-                        seal.store(true, Relaxed);
-                        return incoming.finish();
-                    }
-                    Kind::Beat => {}
-                    Kind::Fault => return Err(wire::remote_fault(&body)),
-                    _ => return Err(Error::Protocol),
                 }
+            };
+            match fill() {
+                Ok(()) => {
+                    seal.store(true, Relaxed);
+                    (incoming.finish(), None)
+                }
+                Err(e) => (Err(e), Some(incoming)),
             }
         });
 
@@ -897,14 +1248,15 @@ impl Engine {
         });
         let mut ticker = interval(TICK);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut meter = Meter::new();
+        let mut meter = Meter::new(t.done);
         let mut last_word = Instant::now();
-        let mut said = 0;
-        loop {
+        let mut said = t.done;
+        let why = loop {
             tokio::select! {
-                done = &mut disk => return done.map_err(|_| Error::Protocol)?,
+                done = &mut disk => return done.unwrap_or((Err(Error::Protocol), None)),
                 _ = &mut network => {}
-                _ = cancelled(cancel) => break,
+                _ = cancelled(cancel) => break Error::Cancelled,
+                _ = cancelled(kicked) => break Error::Disconnected,
                 _ = ticker.tick() => {
                     let n = written.load(Relaxed);
                     let sealing = sealing.load(Relaxed);
@@ -920,12 +1272,89 @@ impl Engine {
                     let _ = timeout(LINGER, wire::write(w, &encode(Kind::Progress, &n.to_be_bytes()))).await;
                 }
             }
-        }
-        // Annulé ici : on ferme le robinet et on attend que tout soit effacé.
+        };
+        // Arrêté ici : on ferme le robinet et on attend la fin des écritures.
         drop(network);
         drop(tx);
-        disk.await.map_err(|_| Error::Protocol)?.map_err(|_| Error::Cancelled)
+        match disk.await {
+            Ok((Err(_), rest)) => (Err(why), rest),
+            Ok(done) => done,
+            Err(_) => (Err(Error::Protocol), None),
+        }
     }
+
+    // ---- Texte ------------------------------------------------------------
+
+    /// Envoie un texte. Il ne touche jamais le disque.
+    pub async fn send_text(&self, text: &str) -> Result<()> {
+        if text.trim().is_empty() {
+            return Err(Error::NoText);
+        }
+        if text.len() > MAX_TEXT {
+            return Err(Error::TextTooLong);
+        }
+        let (conn, _) = self.dial_peer().await?;
+        let (mut r, mut w) = tokio::io::split(conn);
+        let exchange = async {
+            wire::send(&mut w, &Request::Text { bytes: text.len() as u32 }).await?;
+            for part in text.as_bytes().chunks(CHUNK) {
+                wire::write(&mut w, &encode(Kind::Data, part)).await?;
+            }
+            match wire::expect(&mut r, MAX_HELLO).await? {
+                Reply::Done => Ok(()),
+                _ => Err(Error::Protocol),
+            }
+        };
+        timeout(HANDSHAKE, exchange).await.map_err(|_| Error::Offline)?
+    }
+
+    async fn serve_text(&self, r: &mut Reader, w: &mut Writer, bytes: usize) -> Result<()> {
+        if bytes > MAX_TEXT {
+            return Err(Error::TextTooLong);
+        }
+        let mut text = Vec::with_capacity(bytes);
+        while text.len() < bytes {
+            match wire::read(r, MAX_FRAME).await? {
+                (Kind::Data, part) if !part.is_empty() && text.len() + part.len() <= bytes => text.extend(part),
+                _ => return Err(Error::Protocol),
+            }
+        }
+        let text = String::from_utf8(text).map_err(|_| Error::Protocol)?;
+        let id = self.0.next_id.fetch_add(1, Relaxed);
+        lock(&self.0.state).note = Some((id, text));
+        if let Some(note) = self.note() {
+            let _ = self.0.events.send(Event::Note(note));
+        }
+        wire::send(w, &Reply::Done).await
+    }
+
+    /// Le dernier texte reçu, tant qu'il n'a été ni copié ni jeté.
+    pub fn note(&self) -> Option<Note> {
+        lock(&self.0.state)
+            .note
+            .as_ref()
+            .map(|(id, text)| Note { id: *id, preview: text.trim_start().chars().take(400).collect() })
+    }
+
+    pub fn note_text(&self, id: u64) -> Option<String> {
+        lock(&self.0.state).note.as_ref().filter(|n| n.0 == id).map(|n| n.1.clone())
+    }
+
+    pub fn drop_note(&self, id: u64) {
+        let mut s = lock(&self.0.state);
+        if s.note.as_ref().is_some_and(|n| n.0 == id) {
+            s.note = None;
+        }
+    }
+}
+
+/// Où en est un envoi d'une connexion à l'autre.
+struct Link {
+    /// Le transfert a commencé : une coupure n'est plus un échec.
+    started: bool,
+    /// Tout avait été envoyé quand la connexion est tombée.
+    ended: bool,
+    resumed: bool,
 }
 
 /// Explique l'erreur à l'autre côté puis vide la connexion, sans quoi le
@@ -970,8 +1399,8 @@ struct Meter {
 }
 
 impl Meter {
-    fn new() -> Self {
-        Meter { at: Instant::now(), bytes: 0, speed: 0.0 }
+    fn new(bytes: u64) -> Self {
+        Meter { at: Instant::now(), bytes, speed: 0.0 }
     }
 
     fn update(&mut self, bytes: u64) -> f64 {
