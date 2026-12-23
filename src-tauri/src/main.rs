@@ -86,13 +86,22 @@ async fn send_clipboard(app: State<'_, App>) -> Result<(), String> {
     app.engine.send_text(&text.replace("\r\n", "\n")).await.map_err(|e| e.to_string())
 }
 
+/// Demande aux historiques du presse-papiers, et à celui que Windows
+/// synchronise, d'ignorer ce texte : c'est peut-être un mot de passe.
+fn confidential(set: arboard::Set<'_>) -> arboard::Set<'_> {
+    #[cfg(target_os = "macos")]
+    return arboard::SetExtApple::exclude_from_history(set);
+    #[cfg(windows)]
+    return arboard::SetExtWindows::exclude_from_monitoring(set);
+}
+
 #[tauri::command]
 fn copy_note(app: State<App>, id: u64) -> Result<(), String> {
     let Some(text) = app.engine.note_text(id) else { return Ok(()) };
     #[cfg(windows)]
     let text = text.replace('\n', "\r\n");
     arboard::Clipboard::new()
-        .and_then(|mut c| c.set_text(text))
+        .and_then(|mut c| confidential(c.set()).text(text))
         .map_err(|_| "Impossible de copier. Réessaie.".to_string())?;
     app.engine.drop_note(id);
     Ok(())

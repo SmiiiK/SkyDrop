@@ -72,7 +72,7 @@ Pour changer d'ordinateur : icône SkyDrop → Relier un autre ordinateur → Ou
 
 ## Envoyer un texte
 
-Copie un texte, puis clique sur la petite feuille en bas à droite de SkyDrop (ou Cmd+V / Ctrl+V dans la fenêtre). Sur l'autre ordinateur, clique sur la feuille reçue : le texte est copié. Il n'est affiché nulle part, au cas où ce serait un mot de passe. Il n'est jamais écrit sur le disque, et un nouveau texte remplace le précédent. Limite : 1 Mo.
+Copie un texte, puis clique sur la petite feuille en bas à droite de SkyDrop (ou Cmd+V / Ctrl+V dans la fenêtre). Sur l'autre ordinateur, clique sur la feuille reçue : le texte est copié. Il n'est affiché nulle part, au cas où ce serait un mot de passe, et les historiques de presse-papiers sont priés de l'ignorer. Il n'est jamais écrit sur le disque, et un nouveau texte remplace le précédent. Limite : 1 Mo.
 
 ## Si la connexion coupe
 
