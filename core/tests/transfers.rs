@@ -14,7 +14,7 @@ async fn un_fichier_dans_les_deux_sens() {
     let f = a.file("Été à la plage.bin", &data);
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
     fs::File::options().write(true).open(&f).unwrap().set_modified(old).unwrap();
-    a.engine.send(vec![f]);
+    a.send(vec![f]);
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert_eq!((s.phase, r.phase), (Phase::Done, Phase::Done), "{s:?} {r:?}");
     let got = b.downloads().join("Été à la plage.bin");
@@ -24,7 +24,7 @@ async fn un_fichier_dans_les_deux_sens() {
     b.assert_staging_empty();
 
     let f = b.file("vide.txt", b"");
-    b.engine.send(vec![f]);
+    b.send(vec![f]);
     assert_eq!((b.finished().await.phase, a.finished().await.phase), (Phase::Done, Phase::Done));
     assert_eq!(a.received(), ["vide.txt"]);
 }
@@ -33,8 +33,8 @@ async fn un_fichier_dans_les_deux_sens() {
 async fn les_deux_en_meme_temps() {
     let (mut a, mut b) = couple().await;
     let (fa, fb) = (a.file("a.bin", &noise(20 * MO)), b.file("b.bin", &noise(20 * MO)));
-    a.engine.send(vec![fa]);
-    b.engine.send(vec![fb]);
+    a.send(vec![fa]);
+    b.send(vec![fb]);
     for c in [&mut a, &mut b] {
         for _ in 0..2 {
             let t = c.finished().await;
@@ -54,7 +54,7 @@ async fn dossiers_et_plusieurs_elements() {
     #[cfg(unix)]
     std::os::unix::fs::symlink("/etc/passwd", a.dir.path().join("Projet/lien")).unwrap();
     let paths = vec![a.dir.path().join("Projet"), a.file("1/même.txt", b"1"), a.file("2/même.txt", b"2")];
-    a.engine.send(paths);
+    a.send(paths);
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert_eq!((s.phase, r.phase), (Phase::Done, Phase::Done), "{s:?}");
     assert_eq!((r.items, r.label.as_str()), (3, "3 éléments"));
@@ -71,7 +71,7 @@ async fn beaucoup_de_petits_fichiers() {
     for i in 0..3000 {
         a.file(&format!("tas/{}/{i}.txt", i % 20), i.to_string().as_bytes());
     }
-    a.engine.send(vec![a.dir.path().join("tas")]);
+    a.send(vec![a.dir.path().join("tas")]);
     let (s, _) = tokio::join!(a.finished(), b.finished());
     assert_eq!(s.phase, Phase::Done, "{s:?}");
     assert_eq!(fs::read(b.downloads().join("tas/19/2999.txt")).unwrap(), b"2999");
@@ -84,7 +84,7 @@ async fn doublons() {
     fs::create_dir_all(b.downloads()).unwrap();
     fs::write(b.downloads().join("photo.jpg"), "ancien").unwrap();
     for _ in 0..2 {
-        a.engine.send(vec![f.clone()]);
+        a.send(vec![f.clone()]);
         assert_eq!(b.finished().await.phase, Phase::Done);
         a.finished().await;
     }
@@ -102,7 +102,7 @@ async fn cut_short(fault: u8) -> (Computer, Computer, Cable, Vec<u8>) {
     c.after.store(8 * MO as u64, SeqCst);
     c.fault.store(fault, SeqCst);
     let data = noise(FILM);
-    a.engine.send(vec![a.file("film.mov", &data)]);
+    a.send(vec![a.file("film.mov", &data)]);
     let waiting = |t: &skydrop_core::Transfer| t.phase == Phase::Waiting;
     let (s, r) = tokio::join!(a.until(waiting), b.until(waiting));
     assert!(s.error.is_none() && r.done > 0 && r.done < FILM as u64, "{s:?} {r:?}");
@@ -146,7 +146,7 @@ async fn dossier_coupe_plusieurs_fois() {
     for i in 0..40 {
         a.file(&format!("Projet/{}/{i}.bin", i % 5), &noise(MO / 2 + i * 1000));
     }
-    a.engine.send(vec![a.dir.path().join("Projet")]);
+    a.send(vec![a.dir.path().join("Projet")]);
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert_eq!((s.phase, r.phase), (Phase::Done, Phase::Done), "{s:?} {r:?}");
     for i in 0..40 {
@@ -187,7 +187,7 @@ async fn renvoyer_apres_avoir_relance_l_expediteur() {
     assert!(b.received().is_empty());
 
     c.fault.store(0, SeqCst);
-    a.engine.send(vec![a.dir.path().join("film.mov")]);
+    a.send(vec![a.dir.path().join("film.mov")]);
     let r = b.until(|t| t.done > 0).await;
     assert!(r.done >= 4 * MO as u64, "reparti de zéro : {r:?}");
     let r = b.finished().await;
@@ -212,7 +212,7 @@ async fn texte() {
     let text = "  Bonjour 👋\nune adresse : https://exemple.fr/é\n";
     a.engine.send_text(text).await.unwrap();
     let note = b.engine.note().unwrap();
-    assert_eq!(format!("{note:?}"), format!("Note {{ id: {} }}", note.id), "le contenu reste dans le moteur");
+    assert!(!format!("{note:?}").contains("Bonjour"), "le contenu reste dans le moteur");
     assert_eq!(b.engine.note_text(note.id).as_deref(), Some(text), "le texte arrive à l'identique");
     loop {
         if let skydrop_core::Event::Note(n) = b.events.recv().await.unwrap() {
@@ -240,7 +240,7 @@ async fn cancelled_by(sender: bool) {
     let c = cable(b.addr()).await;
     a.engine.force_route(Some(c.addr));
     c.slow_ms.store(5, SeqCst);
-    a.engine.send(vec![a.file("gros.bin", &noise(60 * MO))]);
+    a.send(vec![a.file("gros.bin", &noise(60 * MO))]);
     let moving = |t: &skydrop_core::Transfer| t.done > 0;
     let (s, r) = tokio::join!(a.until(moving), b.until(moving));
     if sender { a.engine.cancel(s.id) } else { b.engine.cancel(r.id) }
@@ -268,8 +268,8 @@ async fn annuler_un_envoi_en_attente() {
     let c = cable(b.addr()).await;
     a.engine.force_route(Some(c.addr));
     c.slow_ms.store(2, SeqCst);
-    a.engine.send(vec![a.file("1.bin", &noise(10 * MO))]);
-    let second = a.engine.send(vec![a.file("2.bin", b"2")]).unwrap();
+    a.send(vec![a.file("1.bin", &noise(10 * MO))]);
+    let second = a.send(vec![a.file("2.bin", b"2")]);
     a.engine.cancel(second);
     assert_eq!(a.finished().await.phase, Phase::Done);
     let t = a.finished().await;

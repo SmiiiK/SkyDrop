@@ -6,18 +6,26 @@ use serde::{Deserialize, Serialize};
 pub enum Error {
     #[error("Envoi annulé.")]
     Cancelled,
-    #[error("Transfert annulé depuis l'autre ordinateur.")]
+    #[error("Transfert annulé depuis l'autre appareil.")]
     PeerCancelled,
     #[error("Connexion perdue. Rien d'incomplet n'a été gardé.")]
     Disconnected,
-    #[error("Connexion perdue juste à la fin. Vérifie sur l'autre ordinateur si le fichier est arrivé.")]
+    #[error("Connexion perdue juste à la fin. Vérifie sur l'autre appareil si le fichier est arrivé.")]
     DisconnectedAtEnd,
     #[error("Connexion perdue. Renvoie le même fichier dans les 24 h pour reprendre où il en était.")]
     Interrupted,
-    #[error("L'autre ordinateur est introuvable sur le réseau.")]
+    #[error("L'autre appareil est introuvable sur le réseau.")]
     Offline,
-    #[error("L'autre ordinateur ne reconnaît plus cette liaison. Il faut les relier à nouveau.")]
+    #[error("L'autre appareil ne reconnaît plus cette liaison. Il faut les relier à nouveau.")]
     NotPaired,
+    #[error("Occupé avec {0}.")]
+    Busy(String),
+    #[error("Ouvre la page SkyDrop sur {0}, puis recommence.")]
+    PageClosed(String),
+    #[error("Personne n'a enregistré le fichier sur {0}.")]
+    NotTaken(String),
+    #[error("La liste est pleine. Retire un appareil pour en ajouter un autre.")]
+    ListFull,
     #[error("Pas assez d'espace sur le disque qui reçoit.")]
     DiskFull,
     #[error("Un fichier est arrivé abîmé. Rien n'a été gardé.")]

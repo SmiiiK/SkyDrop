@@ -92,6 +92,11 @@ export class Stage {
     this.play(direction === "send" ? this.send(at) : this.receive());
   }
 
+  /** Retire le colis posé, sans l'ouvrir. */
+  clear() {
+    if (!this.busy) this.play(this.vanish());
+  }
+
   /** Ouvre le colis posé. Rend le délai, en ms, avant que les fichiers en sortent. */
   unpack(done: () => void): number {
     if (this.reduced()) {
@@ -129,6 +134,13 @@ export class Stage {
       this.plane.y = y + Math.sin(t * 2.4) * 5;
       this.plane.x = PICKUP + 20 + Math.sin(t * 1.1) * 7;
     }
+  }
+
+  private *vanish(): Scene {
+    const { scale } = this.parcel;
+    if (!this.reduced()) yield* this.tween(0.2, (t) => (this.parcel.scale = scale * (1 - into(t))));
+    this.clearParcel();
+    this.landed(false);
   }
 
   private *leave(): Scene {

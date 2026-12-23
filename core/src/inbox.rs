@@ -330,10 +330,20 @@ impl Incoming {
     }
 
     pub fn file_end(&mut self, expected: &[u8]) -> Result<()> {
-        let c = self.current.take().ok_or(Error::Protocol)?;
         let expected: [u8; 32] = expected.try_into().map_err(|_| Error::Protocol)?;
+        self.close_file(Some(expected.into()))
+    }
+
+    /// Fin d'un fichier venu d'un navigateur, qui ne calcule pas d'empreinte :
+    /// TLS garantit déjà les octets, et la taille qu'il n'en manque aucun.
+    pub fn file_done(&mut self) -> Result<()> {
+        self.close_file(None)
+    }
+
+    fn close_file(&mut self, expected: Option<blake3::Hash>) -> Result<()> {
+        let c = self.current.take().ok_or(Error::Protocol)?;
         let found = c.hash.finalize();
-        if self.again || c.left != 0 || found != blake3::Hash::from(expected) {
+        if self.again || c.left != 0 || expected.is_some_and(|e| e != found) {
             return Err(Error::Corrupt);
         }
         if let Some(t) = c.modified.and_then(|s| UNIX_EPOCH.checked_add(Duration::from_secs(s))) {

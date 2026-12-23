@@ -1,20 +1,25 @@
 <script lang="ts">
   // L'écran principal : relie les vrais transferts à la scène.
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import Actors from "./Actors.svelte";
-  import { ratio, remaining, speed, type Snapshot, type Transfer } from "./api";
   import type { Stage } from "./stage";
+  import { ratio, remaining, speed, type Transfer } from "./transfer";
 
   type Props = {
-    peer: NonNullable<Snapshot["peer"]>;
+    /** Ce qui occupe le milieu quand rien ne vole. */
+    idle: Snippet<[{ dragging: boolean }]>;
+    /** Sous le colis reçu. */
+    take: string;
     oncancel: (id: number) => void;
     onreveal: (id: number) => void;
-    onforget: () => void;
-    onaddress: (address: string) => Promise<void>;
+    /** Proposé seulement là où un colis peut être refusé. */
+    onrefuse?: () => void;
+    /** Un transfert occupe l'écran : on ne change pas d'appareil. */
+    onbusy?: (yes: boolean) => void;
     /** Une feuille occupe le milieu : on ne dessine pas la zone dessous. */
     covered?: boolean;
   };
-  let { covered = false, peer, oncancel, onreveal, onforget, onaddress }: Props = $props();
+  let { covered = false, idle, take, oncancel, onreveal, onrefuse, onbusy }: Props = $props();
 
   /** Un fichier envoyé plus vite que ça a droit à la version courte. */
   const SHORT = 1500;
@@ -27,9 +32,6 @@
   let settled = $state(true);
   /** Le colis reçu est en train de s'ouvrir. */
   let opening = $state(false);
-  let askAddress = $state(false);
-  let address = $state("");
-  let addressError = $state("");
   let droppedAt: { x: number; y: number } | undefined;
   let began = 0;
   /** Vitesse très lissée, pour un temps restant stable. */
@@ -41,14 +43,24 @@
   const over = (t: Transfer) => t.phase === "done" || t.phase === "failed";
   const live = $derived(shown !== null && !over(shown));
 
+  $effect(() => onbusy?.(live || waiting.some((t) => !over(t))));
+
   export function drag(on: boolean, at?: { x: number; y: number }) {
     dragging = on;
     if (at) droppedAt = { x: Math.min(330, Math.max(70, at.x)), y: Math.min(330, Math.max(150, at.y)) };
     if (!at && settled) {
-      if (on && shown) shown = null;
+      if (on) shown = null;
       opening = false;
       stage?.hover(on);
     }
+  }
+
+  /** Ce colis n'est plus à prendre. */
+  export function dismiss(id: number) {
+    waiting = waiting.filter((w) => w.id !== id);
+    if (shown?.id !== id || opening) return;
+    shown = null;
+    stage?.clear();
   }
 
   export function update(t: Transfer) {
@@ -125,63 +137,30 @@
 
   onMount(() => () => clearTimeout(fade));
 
-  async function saveAddress(e: Event) {
-    e.preventDefault();
-    addressError = "";
-    try {
-      await onaddress(address);
-      askAddress = false;
-    } catch (err) {
-      addressError = String(err);
-    }
-  }
-
   const percent = $derived(shown ? Math.floor(ratio(shown) * 100) : 0);
   const status = $derived.by(() => {
     const t = shown;
     if (!t) return "";
     if (t.phase === "failed") return t.error ?? "";
     if (t.phase === "done") {
-      if (t.direction === "receive") return "Voir dans Téléchargements";
+      if (t.direction === "receive") return take;
       const note = t.skipped ? ` (${t.skipped} raccourci${t.skipped > 1 ? "s" : ""} ignoré${t.skipped > 1 ? "s" : ""})` : "";
-      return `Bien arrivé sur ${peer.name}${note}`;
+      return `Bien arrivé sur ${t.peer}${note}`;
     }
     if (t.phase === "verifying") return "Vérification…";
     if (t.phase === "waiting") return "Connexion perdue, reprise dès que possible";
+    if (t.phase === "offered") return `Touche le colis sur ${t.peer} pour l’enregistrer`;
+    if (t.behind) return `Occupé avec ${t.behind}, ça partira juste après`;
     if (t.phase !== "active") return "Préparation…";
     return `${percent} % · ${speed(t.speed)}${left > 3 ? ` · ${remaining(left)}` : ""}`;
   });
 </script>
 
-<header>
-  <h1><span class={["dot", { online: peer.online }]}></span>{peer.name}</h1>
-  <p>{peer.online ? "Connecté" : peer.refused ? "Liaison perdue" : "Hors ligne"}</p>
-</header>
-
 <Actors items={shown?.items ?? 1} onlanded={(y) => (landed = y)} {onsettled} ready={(s) => (stage = s)} />
 
 {#if !shown}
-  <div class={["zone", { dragging }]} style:visibility={covered && !dragging ? "hidden" : undefined}>
-    {#if peer.refused}
-      <strong>{peer.name} ne reconnaît plus cet ordinateur</strong>
-      <button class="pill" onclick={onforget}>Relier à nouveau</button>
-    {:else if peer.online || dragging}
-      <strong>{dragging ? "Lâche, ça part !" : "Glisse tes fichiers ici"}</strong>
-      <span>{dragging ? "" : "Fichiers et dossiers partent aussitôt"}</span>
-    {:else}
-      <strong>En attente de {peer.name}</strong>
-      {#if askAddress}
-        <form onsubmit={saveAddress}>
-          <!-- svelte-ignore a11y_autofocus -->
-          <input bind:value={address} placeholder="192.168.1.20" aria-label="Adresse IP de {peer.name}" autofocus />
-          <button class="pill">OK</button>
-        </form>
-        {#if addressError}<span role="alert">{addressError}</span>{/if}
-      {:else}
-        <span>Ouvre SkyDrop sur cet ordinateur</span>
-        <button class="link" onclick={() => (askAddress = true)}>Saisir son adresse IP</button>
-      {/if}
-    {/if}
+  <div class="middle" style:visibility={covered && !dragging ? "hidden" : undefined}>
+    {@render idle({ dragging })}
   </div>
 {/if}
 
@@ -194,6 +173,7 @@
         <strong>{t.label}</strong>
         <span class="link">{status}</span>
       </button>
+      {#if onrefuse && !opening}<button class="pill" onclick={onrefuse}>Refuser</button>{/if}
     {:else if t.phase === "done" && t.direction === "receive"}
       <strong>{t.label}</strong>
       <span>Reçu et vérifié</span>
@@ -216,101 +196,16 @@
 {/if}
 
 <style>
-  header {
-    position: absolute;
-    inset: 34px 0 auto;
-    text-align: center;
-    pointer-events: none;
-  }
-
-  h1 {
-    margin: 0;
-    font-size: 19px;
-    font-weight: 700;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 8px;
-    padding: 0 40px;
-  }
-
-  p {
-    margin: 0;
-    font-size: 13px;
-    color: var(--ink-soft);
-  }
-
-  .dot {
-    flex: none;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--offline);
-    transition: background 0.3s;
-  }
-
-  .dot.online {
-    background: var(--online);
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--online) 25%, transparent);
-  }
-
-  .zone {
+  .middle {
     position: absolute;
     inset: 120px 28px 168px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    text-align: center;
-    border: 2px dashed color-mix(in srgb, var(--ink) 28%, transparent);
-    border-radius: 28px;
     animation: appear 0.25s both;
-    transition:
-      border-color 0.2s,
-      background 0.2s;
   }
 
   @keyframes appear {
     from {
       opacity: 0;
     }
-  }
-
-  .zone.dragging {
-    justify-content: flex-end;
-    padding-bottom: 26px;
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--card) 45%, transparent);
-  }
-
-  .zone strong {
-    font-size: 17px;
-  }
-
-  .zone span {
-    color: var(--ink-soft);
-  }
-
-  .zone .pill,
-  .zone .link {
-    margin-top: 8px;
-  }
-
-  form {
-    display: flex;
-    gap: 8px;
-    align-items: baseline;
-  }
-
-  input {
-    width: 150px;
-    padding: 7px 12px;
-    border: 1px solid var(--line);
-    border-radius: 99px;
-    background: var(--card);
-    user-select: text;
-    -webkit-user-select: text;
   }
 
   footer {

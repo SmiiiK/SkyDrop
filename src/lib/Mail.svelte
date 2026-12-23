@@ -1,7 +1,7 @@
 <script lang="ts">
   // Coller du texte ici, le copier là-bas.
   import { onMount } from "svelte";
-  import type { Note } from "./api";
+  import type { Note } from "./transfer";
   import { CARD, Paper, type PaperParts } from "./paper";
 
   type Props = {
@@ -100,6 +100,7 @@
   }
 </script>
 
+<div class="scene">
 <svg class="air" viewBox="0 0 400 540" aria-hidden="true">
   <path bind:this={parts.out} d="M286 420C250 470 150 470 96 400C40 322 96 236 164 262C232 290 172 372 118 330C70 292 150 190 250 176C330 164 390 130 450 60" fill="none" />
   <path bind:this={parts.in} d="M-50 96C40 40 220 60 300 128C368 190 316 268 246 238C190 212 236 140 292 178C330 208 290 290 200 262C190 258 190 250 200 240" fill="none" />
@@ -142,6 +143,8 @@
   </div>
 {/if}
 
+</div>
+
 {#if online || message}
   <div class="corner">
     <span class={["tip", { shown: message, error: message?.error }]} role="status">{message?.text ?? "Coller un texte"}</span>
@@ -159,6 +162,19 @@
     fill: none;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+
+  /* Même repère que l'avion, posé en bas d'un écran parfois plus haut. */
+  .scene {
+    position: absolute;
+    inset: auto 0 0;
+    height: 540px;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .card {
+    pointer-events: auto;
   }
 
   .air {

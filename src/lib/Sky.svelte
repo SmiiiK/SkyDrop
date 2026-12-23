@@ -15,13 +15,13 @@
 </script>
 
 <div class="sky" aria-hidden="true">
-  <svg class="stars" viewBox="0 0 400 540">
+  <svg class="stars" viewBox="0 0 400 540" preserveAspectRatio="xMidYMin">
     {#each stars as s, i (i)}
       <circle cx={s.x} cy={s.y} r={s.r} fill="#fff" opacity={0.45 + (i % 4) * 0.17} />
     {/each}
     <path d="M336 52a25 25 0 1 0 22 37a21 21 0 0 1 -22 -37z" fill="#fdf3d2" />
   </svg>
-  <svg class="sun" viewBox="0 0 400 540">
+  <svg class="sun" viewBox="0 0 400 540" preserveAspectRatio="xMidYMin">
     <circle cx="334" cy="72" r="46" fill="#fff" opacity="0.35" />
     <circle cx="334" cy="72" r="27" fill="#fff3c9" />
   </svg>

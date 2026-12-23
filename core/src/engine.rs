@@ -1,11 +1,18 @@
 //! Le chef d'orchestre : écoute, présence, liaison et transferts.
 
+mod phone;
+mod web;
+
+pub use web::{Assets, WEB_PORT};
+
+use crate::devices::{Book, Device, Link};
 use crate::discovery::{Change, Discovery, Found, clean_name};
 use crate::error::{Error, Result};
-use crate::identity::{Fingerprint, Identity, Peer, fingerprint};
+use crate::identity::{Fingerprint, Identity, fingerprint};
 use crate::inbox::{self, Inbox, Incoming, KEEP};
 use crate::outbox::{self, Parcel, Start};
 use crate::pairing::{CODE_LIFE, Channel, CodeSlot, Handshake};
+use crate::runway::{Hold, Runway};
 use crate::tls;
 use crate::wire::{self, CHUNK, Kind, MAX_FRAME, MAX_HELLO, MAX_TEXT, Offer, Reply, Request, encode, encode_json};
 use serde::Serialize;
@@ -15,12 +22,12 @@ use std::future::pending;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, Semaphore, mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
 use tokio_rustls::{TlsAcceptor, TlsConnector, TlsStream};
@@ -44,6 +51,14 @@ pub struct Config {
     pub discovery: bool,
     /// Silence au bout duquel la connexion est considérée comme coupée.
     pub stall: Duration,
+    /// La page pour téléphone. Absente, SkyDrop ne relie que des ordinateurs.
+    pub web: Option<Web>,
+}
+
+pub struct Web {
+    /// Port souhaité, ou 0 pour n'importe lequel.
+    pub port: u16,
+    pub assets: Assets,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize)]
@@ -58,6 +73,8 @@ pub enum Direction {
 pub enum Phase {
     Queued,
     Preparing,
+    /// Prêt, en attente que quelqu'un le prenne sur le téléphone.
+    Offered,
     Active,
     /// Coupé, en attendant de reprendre là où il en était.
     Waiting,
@@ -80,14 +97,21 @@ pub struct Transfer {
     pub error: Option<String>,
     /// Vrai si quelqu'un a annulé, plutôt qu'une panne.
     pub cancelled: bool,
+    /// L'appareil de l'autre côté.
+    pub device: String,
+    pub peer: String,
+    /// En attente parce qu'un transfert avec cet appareil n'est pas fini.
+    pub behind: Option<String>,
     pub skipped: u32,
     #[serde(skip)]
     pub paths: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct PeerView {
+pub struct DeviceView {
+    pub id: String,
     pub name: String,
+    pub phone: bool,
     pub online: bool,
     /// L'autre ordinateur a oublié cette liaison.
     pub refused: bool,
@@ -103,7 +127,17 @@ pub struct Nearby {
 pub struct Snapshot {
     pub name: String,
     pub addresses: Vec<String>,
-    pub peer: Option<PeerView>,
+    /// Adresses à ouvrir sur un téléphone.
+    pub web: Vec<String>,
+    pub devices: Vec<DeviceView>,
+    /// L'appareil à qui on envoie.
+    pub selected: Option<String>,
+    /// Il faut retirer un appareil avant d'en ajouter un.
+    pub full: bool,
+    /// L'appareil avec qui un transfert occupe la piste.
+    pub busy: Option<String>,
+    /// L'écran pour relier un appareil est demandé.
+    pub pairing: bool,
     pub nearby: Vec<Nearby>,
     pub code: Option<String>,
 }
@@ -112,6 +146,8 @@ pub struct Snapshot {
 #[derive(Clone, Debug, Serialize)]
 pub struct Note {
     pub id: u64,
+    /// Nom de l'appareil qui l'a envoyé.
+    pub peer: String,
 }
 
 #[derive(Clone, Debug)]
@@ -129,13 +165,18 @@ type Writer = WriteHalf<Conn>;
 
 #[derive(Default)]
 struct State {
-    peer: Option<Peer>,
-    online: bool,
-    refused: bool,
+    book: Book,
+    links: HashMap<String, Presence>,
+    phones: HashMap<String, phone::Phone>,
+    /// Le colis proposé à un téléphone, et l'envoi qu'il est en train de faire.
+    shelf: Option<phone::Shelf>,
+    upload: Option<phone::Upload>,
+    pairing: bool,
     found: HashMap<String, Found>,
     code: CodeSlot,
     code_timer: Option<AbortHandle>,
-    cancels: HashMap<u64, watch::Sender<bool>>,
+    /// Transferts non terminés, avec leur appareil et de quoi les annuler.
+    cancels: HashMap<u64, (String, watch::Sender<bool>)>,
     route: Option<SocketAddr>,
     /// Réceptions en cours, avec de quoi remplacer une connexion morte.
     receiving: HashMap<String, watch::Sender<bool>>,
@@ -145,8 +186,24 @@ struct State {
     /// Répond à un expéditeur qui n'a pas eu le temps de l'apprendre.
     settled: HashMap<String, bool>,
     /// Envois annulés dont l'autre côté garde peut-être encore le début.
-    abandoned: HashSet<String>,
-    note: Option<(u64, String)>,
+    abandoned: HashSet<(String, String)>,
+    note: Option<Text>,
+}
+
+/// Un texte reçu, et l'appareil dont il vient.
+struct Text {
+    id: u64,
+    device: String,
+    text: String,
+}
+
+/// Ce qu'on sait d'un appareil relié pendant que l'app tourne.
+#[derive(Default)]
+struct Presence {
+    /// Change si l'appareil est retiré puis relié : l'ancienne boucle s'arrête.
+    token: u64,
+    online: bool,
+    refused: bool,
 }
 
 struct Parked {
@@ -154,9 +211,12 @@ struct Parked {
     transfer: Transfer,
     cancel: watch::Receiver<bool>,
     incoming: Option<Incoming>,
+    /// La place reste réservée à la reprise.
+    hold: Hold,
 }
 
 struct Job {
+    device: Device,
     transfer: Transfer,
     paths: Vec<PathBuf>,
     cancel: watch::Receiver<bool>,
@@ -171,10 +231,14 @@ struct Inner {
     events: mpsc::UnboundedSender<Event>,
     jobs: mpsc::UnboundedSender<Job>,
     next_id: AtomicU64,
-    /// Change dès que l'ordinateur relié change.
+    runway: Runway,
+    /// Change dès que la liste des appareils change.
     epoch: watch::Sender<u64>,
     /// Une adresse vient d'apparaître : inutile d'attendre pour réessayer.
-    wake: Notify,
+    wake: watch::Sender<u64>,
+    /// Change dès qu'un téléphone a quelque chose de nouveau à afficher.
+    pulse: watch::Sender<u64>,
+    web_port: OnceLock<Option<u16>>,
     discovery: Mutex<Option<Discovery>>,
     handle: Handle,
 }
@@ -215,7 +279,17 @@ impl Engine {
         let inbox = Inbox::new(cfg.downloads.clone(), &cfg.data_dir);
         let (events, events_rx) = mpsc::unbounded_channel();
         let (jobs, jobs_rx) = mpsc::unbounded_channel();
-        let state = State { peer: Peer::load(&cfg.data_dir), ..State::default() };
+        let state = State { book: Book::load(&cfg.data_dir), ..State::default() };
+        let bell = events.clone();
+        // Part de l'heure : après un redémarrage, une page restée ouverte ne doit
+        // pas croire qu'elle est déjà à jour.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let pulse = watch::Sender::new(now.map_or(0, |d| d.as_millis() as u64));
+        let beat = pulse.clone();
+        let runway = Runway::new(move || {
+            let _ = bell.send(Event::State);
+            beat.send_modify(|n| *n += 1);
+        });
         let engine = Engine(Arc::new(Inner {
             port,
             identity,
@@ -225,7 +299,10 @@ impl Engine {
             jobs,
             next_id: AtomicU64::new(1),
             epoch: watch::Sender::new(0),
-            wake: Notify::new(),
+            wake: watch::Sender::new(0),
+            runway,
+            pulse,
+            web_port: OnceLock::new(),
             discovery: Mutex::new(None),
             handle: Handle::current(),
             cfg,
@@ -233,7 +310,10 @@ impl Engine {
         let e = engine.clone();
         spawn_blocking(move || e.0.inbox.clean(true)).await.map_err(std::io::Error::other)?;
         tokio::spawn(engine.clone().accept_loop(listener, acceptor));
-        tokio::spawn(engine.clone().presence_loop());
+        let known = lock(&engine.0.state).book.devices.clone();
+        known.iter().for_each(|d| engine.follow(d));
+        let web_port = engine.start_web();
+        let _ = engine.0.web_port.set(web_port);
         tokio::spawn(engine.clone().send_loop(jobs_rx));
         tokio::spawn(engine.clone().clean_loop());
         engine.start_discovery();
@@ -269,7 +349,7 @@ impl Engine {
                         }
                     }
                 }
-                e.0.wake.notify_one();
+                e.0.wake.send_modify(|n| *n += 1);
                 e.changed();
             })
             .ok();
@@ -281,44 +361,136 @@ impl Engine {
         }
     }
 
+    /// Port de la page pour téléphone, si elle est ouverte.
+    pub fn web_port(&self) -> Option<u16> {
+        self.0.web_port.get().copied().flatten()
+    }
+
     pub fn port(&self) -> u16 {
         self.0.port
     }
 
     fn changed(&self) {
         let _ = self.0.events.send(Event::State);
+        self.0.pulse.send_modify(|n| *n += 1);
     }
 
     fn emit(&self, t: &Transfer) {
         let _ = self.0.events.send(Event::Transfer(t.clone()));
+        let mine = lock(&self.0.state).phones.get_mut(&t.device).map(|p| p.last = Some(t.clone()));
+        if mine.is_some() {
+            self.0.pulse.send_modify(|n| *n += 1);
+        }
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let addresses = if_addrs::get_if_addrs()
+        let ips: Vec<_> = if_addrs::get_if_addrs()
             .unwrap_or_default()
             .into_iter()
             .filter_map(|i| match i.ip() {
-                IpAddr::V4(ip) if ip.is_private() => Some(match self.0.port {
-                    DEFAULT_PORT => ip.to_string(),
-                    p => format!("{ip}:{p}"),
-                }),
+                IpAddr::V4(ip) if ip.is_private() => Some(ip.to_string()),
                 _ => None,
             })
             .collect();
+        let port = |p| if p == DEFAULT_PORT { String::new() } else { format!(":{p}") };
+        let addresses = ips.iter().map(|ip| format!("{ip}{}", port(self.0.port))).collect();
         let s = lock(&self.0.state);
-        let mut nearby: Vec<_> =
-            s.found.values().map(|f| Nearby { id: f.id.clone(), name: f.name.clone() }).collect();
+        let web = self.web_port().map_or(vec![], |p| ips.iter().map(|ip| format!("{ip}:{p}")).collect());
+        // Un ordinateur déjà relié n'est proposé que s'il a oublié la liaison.
+        let known = |id: &String| s.book.get(id).is_some() && !s.links.get(id).is_some_and(|l| l.refused);
+        let mut nearby: Vec<_> = s
+            .found
+            .values()
+            .filter(|f| !known(&f.id))
+            .map(|f| Nearby { id: f.id.clone(), name: f.name.clone() })
+            .collect();
         nearby.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        let view = |d: &Device| {
+            let link = s.links.get(&d.id);
+            DeviceView {
+                id: d.id.clone(),
+                name: d.name.clone(),
+                phone: d.is_phone(),
+                online: link.is_some_and(|l| l.online),
+                refused: link.is_some_and(|l| l.refused),
+            }
+        };
         Snapshot {
             name: self.0.cfg.name.clone(),
             addresses,
-            peer: s.peer.as_ref().map(|p| PeerView {
-                name: p.name.clone(),
-                online: s.online,
-                refused: s.refused,
-            }),
+            web,
+            devices: s.book.devices.iter().map(view).collect(),
+            selected: s.book.selected.clone(),
+            full: s.book.is_full(),
+            busy: self.0.runway.holder().map(|h| h.device),
+            pairing: s.pairing,
             nearby,
             code: s.code.visible().map(str::to_owned),
+        }
+    }
+
+    // ---- Liste ----------------------------------------------------------
+
+    fn device(&self, id: &str) -> Result<Device> {
+        lock(&self.0.state).book.get(id).cloned().ok_or(Error::NotPaired)
+    }
+
+    fn selected(&self) -> Result<Device> {
+        let s = lock(&self.0.state);
+        s.book.selected.as_ref().and_then(|id| s.book.get(id)).cloned().ok_or(Error::NotPaired)
+    }
+
+    /// Enregistre la liste modifiée. Si le disque refuse, rien ne change.
+    fn edit(&self, s: &mut State, change: impl FnOnce(&mut Book) -> Result<()>) -> Result<()> {
+        let mut book = s.book.clone();
+        change(&mut book)?;
+        if book != s.book {
+            book.save(&self.0.cfg.data_dir)?;
+            s.book = book;
+        }
+        Ok(())
+    }
+
+    /// Choisit à qui envoyer. Impossible tant qu'un transfert est en cours : ce
+    /// qui part, ou attend de partir, va toujours vers le nom affiché.
+    pub fn select(&self, id: &str) -> Result<()> {
+        {
+            let mut s = lock(&self.0.state);
+            if s.book.selected.as_deref() == Some(id) {
+                return Ok(());
+            }
+            self.check_idle(&s)?;
+            self.edit(&mut s, |b| {
+                b.selected = Some(b.get(id).ok_or(Error::NotPaired)?.id.clone());
+                Ok(())
+            })?;
+        }
+        self.changed();
+        Ok(())
+    }
+
+    fn check_idle(&self, s: &State) -> Result<()> {
+        match self.0.runway.holder() {
+            Some(h) => Err(Error::Busy(h.name)),
+            None if s.cancels.is_empty() => Ok(()),
+            None => {
+                let to = s.book.selected.as_ref().and_then(|id| s.book.get(id));
+                Err(Error::Busy(to.map_or_else(|| "un appareil".into(), |d| d.name.clone())))
+            }
+        }
+    }
+
+    /// Commence à suivre la présence d'un appareil qui vient d'entrer dans la liste.
+    fn follow(&self, d: &Device) {
+        static TOKENS: AtomicU64 = AtomicU64::new(1);
+        let token = TOKENS.fetch_add(1, Relaxed);
+        let mut s = lock(&self.0.state);
+        s.links.insert(d.id.clone(), Presence { token, ..Presence::default() });
+        if d.is_phone() {
+            s.phones.insert(d.id.clone(), phone::Phone::default());
+        } else {
+            drop(s);
+            self.0.handle.spawn(self.clone().presence_loop(d.id.clone(), token));
         }
     }
 
@@ -358,16 +530,17 @@ impl Engine {
         Err(Error::Offline)
     }
 
-    async fn dial_peer(&self) -> Result<(Conn, SocketAddr)> {
+    async fn dial_peer(&self, id: &str) -> Result<(Conn, SocketAddr)> {
         let (addrs, fp) = {
             let s = lock(&self.0.state);
-            let p = s.peer.as_ref().ok_or(Error::NotPaired)?;
-            let mut addrs: Vec<_> = p.last_addr.into_iter().chain(p.manual).collect();
-            addrs.extend(s.found.get(&p.id()).into_iter().flat_map(|f| f.addrs.iter().copied()));
+            let d = s.book.get(id).ok_or(Error::NotPaired)?;
+            let Link::Computer { fingerprint, last_addr, manual } = &d.link else { return Err(Error::Protocol) };
+            let mut addrs: Vec<_> = last_addr.iter().chain(manual).copied().collect();
+            addrs.extend(s.found.get(id).into_iter().flat_map(|f| f.addrs.iter().copied()));
             if let Some(route) = s.route {
                 addrs = vec![route];
             }
-            (addrs, p.fingerprint)
+            (addrs, *fingerprint)
         };
         self.dial_any(addrs, Some(fp)).await
     }
@@ -398,7 +571,7 @@ impl Engine {
     }
 
     fn is_peer(&self, fp: &Fingerprint) -> bool {
-        lock(&self.0.state).peer.as_ref().is_some_and(|p| p.fingerprint == *fp)
+        lock(&self.0.state).book.by_fingerprint(fp).is_some()
     }
 
     async fn serve(&self, conn: Conn, from: IpAddr) {
@@ -411,24 +584,26 @@ impl Engine {
             _ => return,
         };
         let theirs = channel.client;
-        let result = match request {
-            Request::Pair { name, port, message } => {
+        let known = lock(&self.0.state).book.by_fingerprint(&theirs).cloned();
+        let result = match (request, known) {
+            (Request::Pair { name, port, message }, _) => {
                 let addr = SocketAddr::new(from, port);
                 let job = self.serve_pair(&mut r, &mut w, channel, clean_name(&name), addr, message);
                 timeout(HANDSHAKE, job).await.unwrap_or(Err(Error::Disconnected))
             }
-            // Au-delà de cette ligne, uniquement l'ordinateur relié.
-            _ if !self.is_peer(&theirs) => Err(Error::NotPaired),
-            Request::Presence { name, port } => {
-                self.serve_presence(&mut r, &mut w, theirs, clean_name(&name), SocketAddr::new(from, port)).await
+            // Au-delà de cette ligne, uniquement les ordinateurs reliés.
+            (_, None) => Err(Error::NotPaired),
+            (Request::Presence { name, port }, Some(d)) => {
+                let addr = SocketAddr::new(from, port);
+                self.serve_presence(&mut r, &mut w, theirs, &d.id, clean_name(&name), addr).await
             }
-            Request::Send(offer) => self.receive(&mut r, &mut w, offer).await,
-            Request::Abandon { key } => {
-                self.serve_abandon(&inbox::slot(&key)).await;
+            (Request::Send(offer), Some(d)) => self.receive(&mut r, &mut w, &d, offer).await,
+            (Request::Abandon { key }, Some(d)) => {
+                self.serve_abandon(&slot(&d, &key)).await;
                 wire::send(&mut w, &Reply::Done).await
             }
-            Request::Text { bytes } => {
-                let job = self.serve_text(&mut r, &mut w, bytes as usize);
+            (Request::Text { bytes }, Some(d)) => {
+                let job = self.serve_text(&mut r, &mut w, &d, bytes as usize);
                 timeout(HANDSHAKE, job).await.unwrap_or(Err(Error::Disconnected))
             }
         };
@@ -442,46 +617,58 @@ impl Engine {
 
     /// Garde une petite connexion ouverte vers l'autre ordinateur : c'est elle
     /// qui allume le point vert, et sa coupure se voit tout de suite.
-    async fn presence_loop(self) {
+    async fn presence_loop(self, id: String, token: u64) {
         let mut epoch = self.0.epoch.subscribe();
+        let mut wake = self.0.wake.subscribe();
         let mut pause = Duration::from_secs(2);
         loop {
             epoch.borrow_and_update();
-            if lock(&self.0.state).peer.is_none() {
-                if epoch.changed().await.is_err() {
-                    return;
-                }
-                continue;
+            wake.borrow_and_update();
+            if lock(&self.0.state).links.get(&id).is_none_or(|l| l.token != token) {
+                return;
             }
             let outcome = tokio::select! {
-                r = self.hold_presence() => r,
-                _ = epoch.changed() => {
-                    self.set_online(false, false);
-                    continue;
-                }
+                r = self.hold_presence(&id) => r,
+                // La liste a changé : on continue si cet appareil y est toujours.
+                _ = self.dropped(&id, token) => return,
             };
-            let was_online = lock(&self.0.state).online;
-            self.set_online(false, outcome == Err(Error::NotPaired));
+            let was_online = lock(&self.0.state).links.get(&id).is_some_and(|l| l.online);
+            self.set_online(&id, false, outcome == Err(Error::NotPaired));
             pause = if was_online { Duration::from_secs(1) } else { (pause * 2).min(Duration::from_secs(20)) };
             tokio::select! {
                 _ = sleep(pause) => {}
-                _ = self.0.wake.notified() => sleep(Duration::from_millis(200)).await,
+                _ = wake.changed() => sleep(Duration::from_millis(200)).await,
                 _ = epoch.changed() => pause = Duration::from_secs(2),
             }
         }
     }
 
-    fn set_online(&self, online: bool, refused: bool) {
+    /// Attend que cet appareil soit retiré de la liste.
+    async fn dropped(&self, id: &str, token: u64) {
+        let mut epoch = self.0.epoch.subscribe();
+        while lock(&self.0.state).links.get(id).is_some_and(|l| l.token == token) {
+            if epoch.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn set_online(&self, id: &str, online: bool, refused: bool) {
         let mut s = lock(&self.0.state);
-        if (s.online, s.refused) != (online, refused) {
-            (s.online, s.refused) = (online, refused);
+        let Some(l) = s.links.get_mut(id) else { return };
+        if (l.online, l.refused) != (online, refused) {
+            (l.online, l.refused) = (online, refused);
             drop(s);
             self.changed();
         }
     }
 
-    async fn hold_presence(&self) -> Result<()> {
-        let (conn, addr) = self.dial_peer().await?;
+    fn is_online(&self, id: &str) -> bool {
+        lock(&self.0.state).links.get(id).is_some_and(|l| l.online)
+    }
+
+    async fn hold_presence(&self, id: &str) -> Result<()> {
+        let (conn, addr) = self.dial_peer(id).await?;
         let (mut r, mut w) = tokio::io::split(conn);
         let hello = Request::Presence { name: self.0.cfg.name.clone(), port: self.0.port };
         wire::send(&mut w, &hello).await?;
@@ -490,8 +677,8 @@ impl Engine {
         else {
             return Err(Error::Protocol);
         };
-        self.remember(clean_name(&name), Some(addr));
-        self.set_online(true, false);
+        self.remember(id, clean_name(&name), addr);
+        self.set_online(id, true, false);
         let beat = self.0.cfg.stall * 2 / 3;
         let listen = async {
             loop {
@@ -516,12 +703,13 @@ impl Engine {
         r: &mut Reader,
         w: &mut Writer,
         theirs: Fingerprint,
+        id: &str,
         name: String,
         addr: SocketAddr,
     ) -> Result<()> {
         // L'autre nous a trouvés : on connaît donc aussi son adresse.
-        self.remember(name, Some(addr));
-        self.0.wake.notify_one();
+        self.remember(id, name, addr);
+        self.0.wake.send_modify(|n| *n += 1);
         wire::send(w, &Reply::Welcome { name: self.0.cfg.name.clone() }).await?;
         let mut epoch = self.0.epoch.subscribe();
         let echo = async {
@@ -543,32 +731,36 @@ impl Engine {
         Err(Error::NotPaired)
     }
 
-    /// Met à jour le nom et l'adresse de l'ordinateur relié s'ils ont changé.
-    fn remember(&self, name: String, addr: Option<SocketAddr>) {
+    /// Met à jour le nom et l'adresse d'un ordinateur relié s'ils ont changé.
+    fn remember(&self, id: &str, name: String, addr: SocketAddr) {
         let mut s = lock(&self.0.state);
-        let Some(p) = s.peer.as_mut() else { return };
-        let renamed = p.name != name;
-        if !renamed && p.last_addr == addr {
-            return;
-        }
-        p.name = name;
-        p.last_addr = addr;
-        let _ = p.save(&self.0.cfg.data_dir);
+        let renamed = s.book.get(id).is_some_and(|d| d.name != name);
+        // Sans disque, on retrouvera l'adresse autrement la prochaine fois.
+        let _ = self.edit(&mut s, |b| {
+            if let Some(d) = b.get_mut(id) {
+                d.name = name;
+                if let Link::Computer { last_addr, .. } = &mut d.link {
+                    *last_addr = Some(addr);
+                }
+            }
+            Ok(())
+        });
         drop(s);
         if renamed {
             self.changed();
         }
     }
 
-    pub fn set_address(&self, text: &str) -> Result<()> {
+    pub fn set_address(&self, id: &str, text: &str) -> Result<()> {
         let addr = parse_address(text)?;
-        {
-            let mut s = lock(&self.0.state);
-            let p = s.peer.as_mut().ok_or(Error::NotPaired)?;
-            p.manual = Some(addr);
-            p.save(&self.0.cfg.data_dir).map_err(Error::write)?;
-        }
-        self.0.wake.notify_one();
+        self.edit(&mut lock(&self.0.state), |b| match &mut b.get_mut(id).ok_or(Error::NotPaired)?.link {
+            Link::Computer { manual, .. } => {
+                *manual = Some(addr);
+                Ok(())
+            }
+            Link::Phone { .. } => Err(Error::BadAddress),
+        })?;
+        self.0.wake.send_modify(|n| *n += 1);
         Ok(())
     }
 
@@ -582,7 +774,8 @@ impl Engine {
             t.abort();
         }
         s.code.clear();
-        if visible && s.peer.is_none() {
+        s.pairing = visible && !s.book.is_full();
+        if s.pairing {
             s.code.renew();
             let e = self.clone();
             let timer = self.0.handle.spawn(async move {
@@ -614,8 +807,8 @@ impl Engine {
     ) -> Result<()> {
         let code = {
             let mut s = lock(&self.0.state);
-            if s.peer.is_some() {
-                return Err(Error::NoCode);
+            if s.book.is_full() && s.book.by_fingerprint(&channel.client).is_none() {
+                return Err(Error::ListFull);
             }
             s.code.take_try()?
         };
@@ -630,23 +823,30 @@ impl Engine {
             return Err(Error::Protocol);
         }
         confirm.verify(true, &tag)?;
-        self.link(Peer { name, fingerprint: theirs, last_addr: Some(addr), manual: None })?;
+        self.link(Device::computer(name, theirs, Some(addr), None))?;
         wire::send(w, &Reply::PairConfirm { tag: confirm.tag(false), name: self.0.cfg.name.clone() }).await
     }
 
-    fn link(&self, peer: Peer) -> Result<()> {
+    /// Ajoute l'appareil à la liste, et le choisit : on vient de le relier pour
+    /// s'en servir. Sauf pendant un transfert, qui garde sa destination.
+    fn link(&self, device: Device) -> Result<()> {
         {
             let mut s = lock(&self.0.state);
-            if s.peer.is_some() {
-                return Err(Error::NoCode);
-            }
-            peer.save(&self.0.cfg.data_dir).map_err(Error::write)?;
-            s.peer = Some(peer);
+            let idle = self.check_idle(&s).is_ok();
+            self.edit(&mut s, |b| {
+                b.add(device.clone())?;
+                if idle || b.selected.is_none() {
+                    b.selected = Some(device.id.clone());
+                }
+                Ok(())
+            })?;
+            s.pairing = false;
             s.code.clear();
             if let Some(t) = s.code_timer.take() {
                 t.abort();
             }
         }
+        self.follow(&device);
         self.0.epoch.send_modify(|n| *n += 1);
         self.changed();
         Ok(())
@@ -687,30 +887,38 @@ impl Engine {
             Ok(clean_name(&name))
         };
         let name = timeout(HANDSHAKE, exchange).await.map_err(|_| Error::Offline)??;
-        self.link(Peer { name, fingerprint: theirs, last_addr: Some(addr), manual })
+        self.link(Device::computer(name, theirs, Some(addr), manual))
     }
 
-    /// Oublie l'ordinateur relié. Lui ne pourra plus rien envoyer ici.
-    pub fn forget(&self) {
+    /// Retire un appareil de la liste. Lui ne pourra plus rien envoyer ici.
+    pub fn forget(&self, id: &str) -> Result<()> {
         {
             let mut s = lock(&self.0.state);
-            s.peer = None;
-            s.note = None;
-            Peer::delete(&self.0.cfg.data_dir);
-            for c in s.cancels.values() {
+            self.edit(&mut s, |b| {
+                b.remove(id);
+                Ok(())
+            })?;
+            s.links.remove(id);
+            s.phones.remove(id);
+            if s.note.as_ref().is_some_and(|n| n.device == id) {
+                s.note = None;
+            }
+            // Un seul appareil transfère à la fois, mais des envois peuvent attendre.
+            for (_, c) in s.cancels.values().filter(|(device, _)| device == id) {
                 let _ = c.send(true);
             }
         }
         self.0.epoch.send_modify(|n| *n += 1);
         self.changed();
+        Ok(())
     }
 
     // ---- Transferts -----------------------------------------------------
 
-    fn new_transfer(&self, direction: Direction, label: String, items: u32) -> (Transfer, watch::Receiver<bool>) {
+    fn new_transfer(&self, device: &Device, direction: Direction, label: String, items: u32) -> (Transfer, watch::Receiver<bool>) {
         let id = self.0.next_id.fetch_add(1, Relaxed);
         let (tx, rx) = watch::channel(false);
-        lock(&self.0.state).cancels.insert(id, tx);
+        lock(&self.0.state).cancels.insert(id, (device.id.clone(), tx));
         let t = Transfer {
             id,
             direction,
@@ -722,6 +930,9 @@ impl Engine {
             speed: 0.0,
             error: None,
             cancelled: false,
+            device: device.id.clone(),
+            peer: device.name.clone(),
+            behind: None,
             skipped: 0,
             paths: vec![],
         };
@@ -729,7 +940,7 @@ impl Engine {
     }
 
     fn close(&self, mut t: Transfer, result: Result<Vec<PathBuf>>) {
-        lock(&self.0.state).cancels.remove(&t.id);
+        t.behind = None;
         match result {
             Ok(paths) => {
                 t.phase = Phase::Done;
@@ -742,70 +953,131 @@ impl Engine {
                 t.error = Some(e.to_string());
             }
         }
+        lock(&self.0.state).cancels.remove(&t.id);
         self.emit(&t);
+        self.changed();
     }
 
-    pub fn send(&self, paths: Vec<PathBuf>) -> Option<u64> {
+    /// Envoie à l'appareil choisi, ou à `to`, qui devient alors l'appareil choisi.
+    pub fn send(&self, to: Option<&str>, paths: Vec<PathBuf>) -> Result<u64> {
         if paths.is_empty() {
-            return None;
+            return Err(Error::Nothing);
         }
+        if let Some(id) = to {
+            self.select(id)?;
+        }
+        let device = self.selected()?;
+        // Un fichier lâché pendant qu'un autre appareil occupe l'écran pourrait
+        // partir au mauvais endroit : on préfère refuser.
+        if let Some(h) = self.0.runway.holder().filter(|h| h.device != device.id) {
+            return Err(Error::Busy(h.name));
+        }
+        Ok(self.queue(device, paths))
+    }
+
+    fn queue(&self, device: Device, paths: Vec<PathBuf>) -> u64 {
         let (transfer, cancel) =
-            self.new_transfer(Direction::Send, outbox::label(&paths), paths.len() as u32);
+            self.new_transfer(&device, Direction::Send, outbox::label(&paths), paths.len() as u32);
         let id = transfer.id;
         self.emit(&transfer);
-        let _ = self.0.jobs.send(Job { transfer, paths, cancel });
-        Some(id)
+        let _ = self.0.jobs.send(Job { device, transfer, paths, cancel });
+        id
     }
 
     pub fn cancel(&self, id: u64) {
-        if let Some(c) = lock(&self.0.state).cancels.get(&id) {
+        if let Some((_, c)) = lock(&self.0.state).cancels.get(&id) {
             let _ = c.send(true);
         }
     }
 
     async fn send_loop(self, mut jobs: mpsc::UnboundedReceiver<Job>) {
         while let Some(mut job) = jobs.recv().await {
-            let result = self.run_send(&mut job).await;
+            let result = if job.device.is_phone() { self.offer(&mut job).await } else { self.run_send(&mut job).await };
             self.close(job.transfer, result.map(|()| vec![]));
         }
     }
 
     async fn run_send(&self, job: &mut Job) -> Result<()> {
-        let t = &mut job.transfer;
+        let (device, t) = (&job.device, &mut job.transfer);
         t.phase = Phase::Preparing;
         self.emit(t);
         let mut cancel = job.cancel.clone();
         let paths = std::mem::take(&mut job.paths);
-        let prepare = async {
-            let (parcel, conn) =
-                tokio::join!(spawn_blocking(move || outbox::pack(&paths)), self.dial_peer());
-            Ok::<_, Error>((parcel.map_err(|_| Error::Protocol)??, conn?.0))
-        };
-        let (parcel, conn) = tokio::select! {
-            r = prepare => r?,
+        let parcel = tokio::select! {
+            r = spawn_blocking(move || outbox::pack(&paths)) => r.map_err(|_| Error::Protocol)??,
             _ = cancelled(&mut cancel) => return Err(Error::Cancelled),
         };
         t.total = parcel.offer.bytes;
         t.skipped = parcel.skipped;
         let parcel = Arc::new(parcel);
-        lock(&self.0.state).abandoned.remove(&parcel.offer.key);
+        lock(&self.0.state).abandoned.remove(&(device.id.clone(), parcel.offer.key.clone()));
+        loop {
+            let hold = self.take_runway(device, t, &mut cancel).await?;
+            let busy = match self.deliver(device, &parcel, t, &cancel).await {
+                Err(Error::Busy(with)) => with,
+                r => return r,
+            };
+            // Là-bas, la piste est prise. On rend la nôtre en attendant, sinon
+            // deux appareils qui s'envoient quelque chose en même temps se
+            // bloqueraient l'un l'autre. L'attente varie pour qu'ils se décalent.
+            drop(hold);
+            self.stand_behind(t, busy);
+            tokio::select! {
+                _ = sleep(jitter()) => {}
+                _ = cancelled(&mut cancel) => return Err(Error::Cancelled),
+            }
+        }
+    }
 
-        let mut link = Link { started: false, ended: false, resumed: false };
-        let mut conn = Ok(conn);
+    /// Réserve la piste, en disant derrière qui on attend.
+    async fn take_runway(&self, d: &Device, t: &mut Transfer, cancel: &mut watch::Receiver<bool>) -> Result<Hold> {
+        if let Some(h) = self.0.runway.try_hold(&d.id, &d.name) {
+            return Ok(h);
+        }
+        if let Some(h) = self.0.runway.holder() {
+            self.stand_behind(t, h.name);
+        }
+        tokio::select! {
+            h = self.0.runway.hold(&d.id, &d.name) => Ok(h),
+            _ = cancelled(cancel) => Err(Error::Cancelled),
+        }
+    }
+
+    fn stand_behind(&self, t: &mut Transfer, name: String) {
+        if t.behind.as_ref() != Some(&name) {
+            (t.phase, t.behind) = (Phase::Queued, Some(name));
+            self.emit(t);
+        }
+    }
+
+    /// Livre le colis à un ordinateur, en reprenant autant de fois qu'il le faut.
+    async fn deliver(
+        &self,
+        device: &Device,
+        parcel: &Arc<Parcel>,
+        t: &mut Transfer,
+        cancel: &watch::Receiver<bool>,
+    ) -> Result<()> {
+        let mut stop = cancel.clone();
+        let mut link = Progress { started: false, ended: false, resumed: false };
         let mut restarted = false;
         let mut lost = Instant::now();
         loop {
+            let conn = tokio::select! {
+                r = self.dial_peer(&device.id) => r.map(|c| c.0),
+                _ = cancelled(&mut stop) => Err(Error::Cancelled),
+            };
             let result = match conn {
                 Ok(c) => {
                     let (r, w) = tokio::io::split(c);
-                    self.send_once(r, w, &parcel, t, &cancel, &mut link).await
+                    self.send_once(r, w, parcel, t, cancel, &mut link).await
                 }
                 Err(e) => Err(e),
             };
             match result {
                 // Le début gardé là-bas ne valait plus rien : on repart de zéro.
                 Err(Error::Corrupt) if link.resumed && !restarted => restarted = true,
-                Err(Error::Disconnected | Error::Offline) if link.started => {
+                Err(Error::Disconnected | Error::Offline | Error::Busy(_)) if link.started => {
                     if t.phase != Phase::Waiting {
                         (t.phase, t.speed, lost) = (Phase::Waiting, 0.0, Instant::now());
                         self.emit(t);
@@ -815,45 +1087,42 @@ impl Engine {
                     let pause = if lost.elapsed() < Duration::from_secs(60) { 1 } else { 5 };
                     tokio::select! {
                         _ = sleep(Duration::from_secs(pause).min(self.0.cfg.stall)) => {}
-                        _ = cancelled(&mut cancel) => {
-                            self.abandon(&parcel.offer.key);
+                        _ = cancelled(&mut stop) => {
+                            self.abandon(device, &parcel.offer.key);
                             return Err(Error::Cancelled);
                         }
                     }
                 }
                 Err(Error::Cancelled) if link.started => {
-                    self.abandon(&parcel.offer.key);
+                    self.abandon(device, &parcel.offer.key);
                     return Err(Error::Cancelled);
                 }
                 r => return r,
             }
-            conn = tokio::select! {
-                r = self.dial_peer() => r.map(|c| c.0),
-                _ = cancelled(&mut cancel) => Err(Error::Cancelled),
-            };
         }
     }
 
     /// Prévient l'autre côté, dès que possible, qu'un envoi ne reprendra pas.
-    fn abandon(&self, key: &str) {
-        lock(&self.0.state).abandoned.insert(key.to_owned());
-        let (e, key) = (self.clone(), key.to_owned());
+    fn abandon(&self, device: &Device, key: &str) {
+        let what = (device.id.clone(), key.to_owned());
+        lock(&self.0.state).abandoned.insert(what.clone());
+        let e = self.clone();
         let start = Instant::now();
         self.0.handle.spawn(async move {
             while start.elapsed() < KEEP {
-                let conn = e.dial_peer().await;
+                let conn = e.dial_peer(&what.0).await;
                 // Le même fichier a pu être renvoyé entre-temps.
-                if !lock(&e.0.state).abandoned.contains(&key) || matches!(conn, Err(Error::NotPaired)) {
+                if !lock(&e.0.state).abandoned.contains(&what) || matches!(conn, Err(Error::NotPaired)) {
                     return;
                 }
                 if let Ok((conn, _)) = conn {
                     let (mut r, mut w) = tokio::io::split(conn);
                     let told = async {
-                        wire::send(&mut w, &Request::Abandon { key: key.clone() }).await?;
+                        wire::send(&mut w, &Request::Abandon { key: what.1.clone() }).await?;
                         wire::expect::<_, Reply>(&mut r, MAX_HELLO).await
                     };
                     if !matches!(timeout(HANDSHAKE, told).await, Err(_) | Ok(Err(Error::Disconnected))) {
-                        lock(&e.0.state).abandoned.remove(&key);
+                        lock(&e.0.state).abandoned.remove(&what);
                         return;
                     }
                 }
@@ -870,7 +1139,7 @@ impl Engine {
         parcel: &Arc<Parcel>,
         t: &mut Transfer,
         cancel: &watch::Receiver<bool>,
-        link: &mut Link,
+        link: &mut Progress,
     ) -> Result<()> {
         let mut cancel = cancel.clone();
         let stop = cancel.clone();
@@ -901,7 +1170,8 @@ impl Engine {
             _ => return Err(Error::Protocol),
         };
         t.done = parcel.bytes_before(start).min(t.total);
-        *link = Link { started: true, ended: false, resumed: t.done > 0 };
+        t.behind = None;
+        *link = Progress { started: true, ended: false, resumed: t.done > 0 };
         t.phase = Phase::Active;
         self.emit(t);
 
@@ -1010,26 +1280,59 @@ impl Engine {
         }
         let parked = lock(&self.0.state).parked.remove(slot);
         if let Some(p) = parked {
-            let _ = spawn_blocking(move || drop(p.incoming)).await;
-            self.close(p.transfer, Err(Error::PeerCancelled));
+            self.give_up(p, Error::PeerCancelled).await;
         }
         let (e, dir) = (self.clone(), slot.to_owned());
         let _ = spawn_blocking(move || e.0.inbox.discard(&dir)).await;
         lock(&self.0.state).receiving.remove(slot);
     }
 
-    async fn receive(&self, r: &mut Reader, w: &mut Writer, offer: Offer) -> Result<()> {
-        let slot = inbox::slot(&offer.key);
+    async fn receive(&self, r: &mut Reader, w: &mut Writer, from: &Device, offer: Offer) -> Result<()> {
+        let slot = slot(from, &offer.key);
         let mut kicked = self.claim(&slot).await?;
-        let result = self.receive_claimed(r, w, offer, &slot, &mut kicked).await;
+        let result = self.receive_claimed(r, w, from, offer, &slot, &mut kicked).await;
         lock(&self.0.state).receiving.remove(&slot);
         result
+    }
+
+    /// Réserve la piste pour une réception. Un appareil n'envoie qu'une chose à
+    /// la fois : s'il propose autre chose, ce qu'il avait laissé en plan ne
+    /// reprendra pas, et n'a plus à garder la place.
+    async fn clear_runway(&self, from: &Device) -> Result<Hold> {
+        if let Some(h) = self.0.runway.try_hold(&from.id, &from.name) {
+            return Ok(h);
+        }
+        let stale = {
+            let mut s = lock(&self.0.state);
+            let slot = s.parked.iter().find(|(_, p)| p.transfer.device == from.id).map(|(k, _)| k.clone());
+            slot.and_then(|k| s.parked.remove(&k))
+        };
+        if let Some(p) = stale {
+            self.give_up(p, Error::Interrupted).await;
+        }
+        self.0.runway.try_hold(&from.id, &from.name).ok_or_else(|| {
+            Error::Busy(self.0.runway.holder().map_or_else(|| from.name.clone(), |h| h.name))
+        })
+    }
+
+    /// Termine une réception qui attendait de reprendre.
+    async fn give_up(&self, p: Parked, why: Error) {
+        let Parked { transfer, incoming, hold, .. } = p;
+        let keep = why == Error::Interrupted;
+        let _ = spawn_blocking(move || match incoming {
+            Some(i) if keep => i.keep(),
+            other => drop(other),
+        })
+        .await;
+        drop(hold);
+        self.close(transfer, Err(why));
     }
 
     async fn receive_claimed(
         &self,
         r: &mut Reader,
         w: &mut Writer,
+        from: &Device,
         offer: Offer,
         slot: &str,
         kicked: &mut watch::Receiver<bool>,
@@ -1047,11 +1350,12 @@ impl Engine {
             None => {}
         }
         let known = parked.is_some();
-        let (mut t, mut cancel, held) = match parked {
-            Some(p) => (p.transfer, p.cancel, p.incoming),
+        let (mut t, mut cancel, held, hold) = match parked {
+            Some(p) => (p.transfer, p.cancel, p.incoming, p.hold),
             None => {
-                let (t, c) = self.new_transfer(Direction::Receive, clean_name(&offer.label), offer.items);
-                (t, c, None)
+                let hold = self.clear_runway(from).await?;
+                let (t, c) = self.new_transfer(from, Direction::Receive, clean_name(&offer.label), offer.items);
+                (t, c, None, hold)
             }
         };
         t.total = offer.bytes;
@@ -1069,14 +1373,14 @@ impl Engine {
         match (&result, rest) {
             (Err(Error::Disconnected), rest) => {
                 t.done = rest.as_ref().map_or(0, Incoming::received);
-                self.park(slot, t, cancel, rest);
+                self.park(slot, t, cancel, rest, hold);
                 return Ok(());
             }
             // L'autre côté va tout renvoyer : même transfert, depuis le début.
             (Err(Error::Corrupt), Some(i)) if i.resumed() => {
                 let _ = spawn_blocking(move || drop(i)).await;
                 t.done = 0;
-                self.park(slot, t, cancel, None);
+                self.park(slot, t, cancel, None, hold);
                 return Err(Error::Corrupt);
             }
             (_, rest) => {
@@ -1084,21 +1388,19 @@ impl Engine {
                 let _ = spawn_blocking(move || drop(rest)).await;
             }
         }
-        let reply = match &result {
-            Ok(_) => wire::send(w, &Reply::Done).await,
-            Err(e) => Err(e.clone()),
-        };
         match &result {
             Ok(_) => self.settle(slot, true),
             Err(Error::Cancelled) => self.settle(slot, false),
             Err(_) => {}
         }
+        let reply = result.as_ref().map(|_| ()).map_err(Error::clone);
+        // Tout est rangé avant de répondre : l'autre côté peut enchaîner aussitôt.
+        drop(hold);
         self.close(t, result);
+        reply?;
         // Le fichier est arrivé : que « Terminé » se perde en route n'y change rien.
-        match reply {
-            Err(Error::Disconnected) => Ok(()),
-            r => r,
-        }
+        let _ = wire::send(w, &Reply::Done).await;
+        Ok(())
     }
 
     fn settle(&self, slot: &str, arrived: bool) {
@@ -1141,17 +1443,25 @@ impl Engine {
     }
 
     /// Met de côté une réception coupée, prête à reprendre.
-    fn park(&self, slot: &str, mut t: Transfer, cancel: watch::Receiver<bool>, incoming: Option<Incoming>) {
+    fn park(
+        &self,
+        slot: &str,
+        mut t: Transfer,
+        cancel: watch::Receiver<bool>,
+        incoming: Option<Incoming>,
+        hold: Hold,
+    ) {
         t.phase = Phase::Waiting;
         t.speed = 0.0;
         self.emit(&t);
         let token = self.0.next_id.fetch_add(1, Relaxed);
-        let parked = Parked { token, transfer: t, cancel: cancel.clone(), incoming };
+        let from = t.device.clone();
+        let parked = Parked { token, transfer: t, cancel: cancel.clone(), incoming, hold };
         lock(&self.0.state).parked.insert(slot.to_owned(), parked);
-        tokio::spawn(self.clone().watch_parked(slot.to_owned(), token, cancel));
+        tokio::spawn(self.clone().watch_parked(slot.to_owned(), from, token, cancel));
     }
 
-    async fn watch_parked(self, slot: String, token: u64, mut cancel: watch::Receiver<bool>) {
+    async fn watch_parked(self, slot: String, from: String, token: u64, mut cancel: watch::Receiver<bool>) {
         let grace = self.0.cfg.stall * 2;
         // L'autre ordinateur est revenu mais ne reprend pas : SkyDrop y a sans
         // doute été relancé. On cesse d'attendre, en gardant le début reçu.
@@ -1159,7 +1469,7 @@ impl Engine {
             let mut since = None;
             loop {
                 sleep(grace / 8).await;
-                match (lock(&self.0.state).online, since) {
+                match (self.is_online(&from), since) {
                     (false, _) => since = None,
                     (true, None) => since = Some(Instant::now()),
                     (true, Some(at)) if at.elapsed() > grace => return,
@@ -1180,17 +1490,11 @@ impl Engine {
             }
             s.parked.remove(&slot)
         };
-        let Some(Parked { transfer, incoming, .. }) = parked else { return };
+        let Some(parked) = parked else { return };
         if why == Error::Cancelled {
             self.settle(&slot, false);
         }
-        let keep = why == Error::Interrupted;
-        let _ = spawn_blocking(move || match incoming {
-            Some(i) if keep => i.keep(),
-            other => drop(other),
-        })
-        .await;
-        self.close(transfer, Err(why));
+        self.give_up(parked, why).await;
     }
 
     /// En cas d'échec, rend aussi ce qui a été reçu.
@@ -1292,7 +1596,12 @@ impl Engine {
         if text.len() > MAX_TEXT {
             return Err(Error::TextTooLong);
         }
-        let (conn, _) = self.dial_peer().await?;
+        let device = self.selected()?;
+        self.check_text(&device)?;
+        if device.is_phone() {
+            return self.text_to_phone(&device, text);
+        }
+        let (conn, _) = self.dial_peer(&device.id).await?;
         let (mut r, mut w) = tokio::io::split(conn);
         let exchange = async {
             wire::send(&mut w, &Request::Text { bytes: text.len() as u32 }).await?;
@@ -1307,7 +1616,16 @@ impl Engine {
         timeout(HANDSHAKE, exchange).await.map_err(|_| Error::Offline)?
     }
 
-    async fn serve_text(&self, r: &mut Reader, w: &mut Writer, bytes: usize) -> Result<()> {
+    /// Un texte peut accompagner un transfert, mais seulement avec le même appareil.
+    fn check_text(&self, with: &Device) -> Result<()> {
+        match self.0.runway.holder().filter(|h| h.device != with.id) {
+            Some(h) => Err(Error::Busy(h.name)),
+            None => Ok(()),
+        }
+    }
+
+    async fn serve_text(&self, r: &mut Reader, w: &mut Writer, from: &Device, bytes: usize) -> Result<()> {
+        self.check_text(from)?;
         if bytes > MAX_TEXT {
             return Err(Error::TextTooLong);
         }
@@ -1319,33 +1637,51 @@ impl Engine {
             }
         }
         let text = String::from_utf8(text).map_err(|_| Error::Protocol)?;
-        let id = self.0.next_id.fetch_add(1, Relaxed);
-        lock(&self.0.state).note = Some((id, text));
-        if let Some(note) = self.note() {
-            let _ = self.0.events.send(Event::Note(note));
-        }
+        self.keep_note(from, text);
         wire::send(w, &Reply::Done).await
+    }
+
+    fn keep_note(&self, from: &Device, text: String) {
+        let id = self.0.next_id.fetch_add(1, Relaxed);
+        lock(&self.0.state).note = Some(Text { id, device: from.id.clone(), text });
+        let _ = self.0.events.send(Event::Note(Note { id, peer: from.name.clone() }));
     }
 
     /// Le dernier texte reçu, tant qu'il n'a été ni copié ni jeté.
     pub fn note(&self) -> Option<Note> {
-        lock(&self.0.state).note.as_ref().map(|(id, _)| Note { id: *id })
+        {
+            let s = lock(&self.0.state);
+            let n = s.note.as_ref()?;
+            Some(Note { id: n.id, peer: s.book.get(&n.device)?.name.clone() })
+        }
     }
 
     pub fn note_text(&self, id: u64) -> Option<String> {
-        lock(&self.0.state).note.as_ref().filter(|n| n.0 == id).map(|n| n.1.clone())
+        lock(&self.0.state).note.as_ref().filter(|n| n.id == id).map(|n| n.text.clone())
     }
 
     pub fn drop_note(&self, id: u64) {
         let mut s = lock(&self.0.state);
-        if s.note.as_ref().is_some_and(|n| n.0 == id) {
+        if s.note.as_ref().is_some_and(|n| n.id == id) {
             s.note = None;
         }
     }
 }
 
+/// Le début d'un envoi n'appartient qu'à l'appareil qui l'a commencé.
+fn slot(from: &Device, key: &str) -> String {
+    inbox::slot(&format!("{} {key}", from.id))
+}
+
+/// Entre 0,3 et 1 s.
+fn jitter() -> Duration {
+    let mut b = [0; 2];
+    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b);
+    Duration::from_millis(300 + u64::from(u16::from_be_bytes(b)) % 700)
+}
+
 /// Où en est un envoi d'une connexion à l'autre.
-struct Link {
+struct Progress {
     /// Le transfert a commencé : une coupure n'est plus un échec.
     started: bool,
     /// Tout avait été envoyé quand la connexion est tombée.

@@ -4,11 +4,13 @@
 mod notify;
 mod tray;
 
-use skydrop_core::{Config, DEFAULT_PORT, Direction, Engine, Event, Events, Note, Phase, Snapshot, Transfer};
+use skydrop_core::{
+    Config, DEFAULT_PORT, Direction, Engine, Event, Events, Note, Phase, Snapshot, Transfer, WEB_PORT, Web,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent};
 
@@ -22,6 +24,8 @@ struct App {
     live: Mutex<BTreeMap<u64, Transfer>>,
     /// Où sont les fichiers reçus depuis le lancement, pour les montrer au clic.
     received: Mutex<HashMap<u64, Vec<PathBuf>>>,
+    /// Ce qui vient d'être lâché sur la fenêtre, le temps que la page l'accepte.
+    dropped: Mutex<Vec<PathBuf>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -45,20 +49,36 @@ async fn pair(app: State<'_, App>, target: String, code: String) -> Result<(), S
     app.engine.pair(&target, &code).await.map_err(|e| e.to_string())
 }
 
+/// Ouvre ou ferme l'écran pour relier un appareil. Le code n'existe que là.
 #[tauri::command]
-fn new_code(app: State<App>) {
-    app.engine.show_code(true);
+fn pairing(app: State<App>, open: bool) {
+    app.engine.show_code(open);
 }
 
 #[tauri::command]
-fn forget(app: State<App>) {
-    app.engine.forget();
-    app.engine.show_code(true);
+fn select(app: State<App>, id: String) -> Result<(), String> {
+    app.engine.select(&id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn set_address(app: State<App>, address: String) -> Result<(), String> {
-    app.engine.set_address(&address).map_err(|e| e.to_string())
+fn forget(app: State<App>, id: String) -> Result<(), String> {
+    app.engine.forget(&id).map_err(|e| e.to_string())?;
+    if app.engine.snapshot().devices.is_empty() {
+        app.engine.show_code(true);
+    }
+    Ok(())
+}
+
+/// La page dit seulement que le dépôt est accepté, jamais quels fichiers.
+#[tauri::command]
+fn send_dropped(app: State<App>) -> Result<(), String> {
+    let paths = std::mem::take(&mut *lock(&app.dropped));
+    app.engine.send(None, paths).map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_address(app: State<App>, id: String, address: String) -> Result<(), String> {
+    app.engine.set_address(&id, &address).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -150,7 +170,8 @@ fn set_visible(app: &AppHandle, visible: bool) {
         let _ = w.unminimize();
         let _ = w.set_focus();
         if !was {
-            app.state::<App>().engine.show_code(true);
+            let engine = &app.state::<App>().engine;
+            engine.show_code(engine.snapshot().devices.is_empty());
             for t in lock(&app.state::<App>().live).values() {
                 let _ = app.emit("transfer", t);
             }
@@ -176,8 +197,7 @@ fn forward(app: AppHandle, mut events: Events) {
                 let _ = app.emit("note", &n);
                 // Le contenu n'est pas montré : c'est peut-être un mot de passe.
                 if !window(&app).is_some_and(|w| w.is_focused().unwrap_or(false)) {
-                    let peer = state.engine.snapshot().peer.map(|p| p.name).unwrap_or_default();
-                    notify::show(&app, n.id, &format!("Texte reçu de {peer}"), "Clique pour le copier.");
+                    notify::show(&app, n.id, &format!("Texte reçu de {}", n.peer), "Clique pour le copier.");
                 }
             }
             Event::Transfer(t) => {
@@ -191,7 +211,7 @@ fn forward(app: AppHandle, mut events: Events) {
                         live.insert(t.id, t.clone());
                     }
                     // En attente de reprise, l'ordinateur a le droit de s'endormir.
-                    if live.values().all(|t| t.phase == Phase::Waiting) {
+                    if live.values().all(|t| matches!(t.phase, Phase::Waiting | Phase::Offered)) {
                         awake = None;
                     } else if awake.is_none() {
                         awake = keepawake::Builder::default()
@@ -220,7 +240,7 @@ fn forward(app: AppHandle, mut events: Events) {
 
 fn announce(app: &AppHandle, t: &Transfer) {
     let watching = window(app).is_some_and(|w| w.is_focused().unwrap_or(false));
-    let peer = app.state::<App>().engine.snapshot().peer.map(|p| p.name).unwrap_or_default();
+    let peer = &t.peer;
     let (title, body) = match (t.phase, t.direction) {
         (Phase::Done, Direction::Receive) => {
             (format!("Reçu de {peer}"), format!("{}\nClique pour l'afficher.", t.label))
@@ -261,6 +281,8 @@ fn computer_name() -> String {
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let downloads = app.path().download_dir()?;
+    let handle = app.handle().clone();
+    let assets = move |name: &str| handle.asset_resolver().get(name.into()).map(|a| (a.bytes, a.mime_type));
     let config = Config {
         data_dir: app.path().app_local_data_dir()?,
         downloads: downloads.clone(),
@@ -269,9 +291,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         port: DEFAULT_PORT,
         discovery: true,
         stall: Duration::from_secs(15),
+        web: Some(Web { port: WEB_PORT, assets: Arc::new(assets) }),
     };
     let (engine, events) = tauri::async_runtime::block_on(Engine::start(config))?;
-    app.manage(App { engine, downloads, live: Default::default(), received: Default::default() });
+    app.manage(App {
+        engine,
+        downloads,
+        live: Default::default(),
+        received: Default::default(),
+        dropped: Default::default(),
+    });
     let handle = app.handle().clone();
     std::thread::Builder::new().name("événements".into()).spawn(move || forward(handle, events))?;
     tray::build(app)?;
@@ -288,8 +317,8 @@ fn main() {
     let builder = builder.plugin(tauri_plugin_notification::init());
     builder
         .invoke_handler(tauri::generate_handler![
-            snapshot, transfers, pair, new_code, forget, set_address, cancel, reveal, note, send_clipboard,
-            copy_note, drop_note
+            snapshot, transfers, pair, pairing, select, forget, set_address, send_dropped, cancel, reveal, note,
+            send_clipboard, copy_note, drop_note
         ])
         .setup(setup)
         .on_window_event(|w, event| match event {
@@ -297,12 +326,9 @@ fn main() {
                 api.prevent_close();
                 set_visible(w.app_handle(), false);
             }
-            // Traité ici et non dans la page : elle ne peut pas choisir un fichier à envoyer.
+            // Retenu ici et non dans la page : elle ne peut pas choisir un fichier à envoyer.
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
-                let engine = &w.state::<App>().engine;
-                if engine.snapshot().peer.is_some() {
-                    engine.send(paths.clone());
-                }
+                *lock(&w.state::<App>().dropped) = paths.clone();
             }
             _ => {}
         })

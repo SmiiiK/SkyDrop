@@ -1,4 +1,4 @@
-//! Identité de cet ordinateur (certificat auto-signé) et ordinateur relié.
+//! Identité de cet ordinateur (certificat auto-signé).
 
 use crate::fsx::write_private;
 use serde::{Deserialize, Serialize};
@@ -42,34 +42,6 @@ impl Identity {
             }
         };
         Ok(Identity { fingerprint: fingerprint(&s.cert), cert: s.cert, key: s.key })
-    }
-
-    pub fn id(&self) -> String {
-        hex(&self.fingerprint[..8])
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Peer {
-    pub name: String,
-    pub fingerprint: Fingerprint,
-    /// Dernière adresse qui a fonctionné.
-    pub last_addr: Option<std::net::SocketAddr>,
-    /// Adresse saisie à la main.
-    pub manual: Option<std::net::SocketAddr>,
-}
-
-impl Peer {
-    pub fn load(dir: &Path) -> Option<Self> {
-        serde_json::from_slice(&fs::read(dir.join("peer.json")).ok()?).ok()
-    }
-
-    pub fn save(&self, dir: &Path) -> io::Result<()> {
-        write_private(&dir.join("peer.json"), &serde_json::to_vec(self)?)
-    }
-
-    pub fn delete(dir: &Path) {
-        let _ = fs::remove_file(dir.join("peer.json"));
     }
 
     pub fn id(&self) -> String {

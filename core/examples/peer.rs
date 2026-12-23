@@ -3,8 +3,9 @@
 //!   cargo run --release --example peer -- <dossier> <adresse> [code]
 //!
 //! Ensuite, chaque ligne tapée est un chemin à envoyer ; « stop » annule.
+//! « code » affiche un code, et SKYDROP_PAGE=dist sert la page du téléphone.
 
-use skydrop_core::{Config, Engine, Event, Phase};
+use skydrop_core::{Config, Engine, Event, Phase, Web};
 use std::io::BufRead;
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 
@@ -15,11 +16,23 @@ async fn main() {
     let (engine, mut events) = Engine::start(Config {
         data_dir: dir.join("data"),
         downloads: dir.join("Downloads"),
-        name: "PC de test".into(),
+        name: std::env::var("SKYDROP_NOM").unwrap_or("PC de test".into()),
         bind: Ipv4Addr::UNSPECIFIED,
         port: 0,
         discovery: true,
         stall: Duration::from_secs(15),
+        web: std::env::var_os("SKYDROP_PAGE").map(|dist| Web {
+            port: 47831,
+            assets: std::sync::Arc::new(move |name| {
+                let kind = match name.rsplit('.').next() {
+                    Some("html") => "text/html",
+                    Some("js") => "text/javascript",
+                    Some("css") => "text/css",
+                    _ => "image/png",
+                };
+                std::fs::read(PathBuf::from(&dist).join(name)).ok().map(|b| (b, kind.into()))
+            }),
+        }),
     })
     .await
     .expect("démarrage");
@@ -37,8 +50,12 @@ async fn main() {
                     let e = e.clone();
                     rt.spawn(async move { println!("texte : {:?}", e.send_text("Rendez-vous samedi à 10 h devant la gare.\nhttps://exemple.fr/itineraire").await) });
                 }
+                "code" => {
+                    e.show_code(true);
+                    println!("code : {:?} sur {:?}", e.snapshot().code, e.snapshot().web);
+                }
                 "état" => println!("{:?}", e.snapshot()),
-                path => last = e.send(vec![path.into()]).unwrap_or(0),
+                path => last = e.send(None, vec![path.into()]).unwrap_or(0),
             }
         }
     });

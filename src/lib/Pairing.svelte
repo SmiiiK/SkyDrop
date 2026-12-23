@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { api, type Snapshot } from "./api";
+  import type { api as Api, Snapshot } from "./api";
 
-  let { state: snap }: { state: Snapshot } = $props();
+  let { snap, api }: { snap: Snapshot; api: typeof Api } = $props();
+
+  const first = $derived(snap.devices.length === 0);
 
   let chosen = $state<string | null>(null);
   let manual = $state(false);
@@ -38,23 +40,33 @@
 </script>
 
 <main>
-  <h1>Relie tes deux ordinateurs</h1>
-  <p>Une seule fois. Il suffit de taper d’un côté le code affiché de l’autre.</p>
+  <h1>Relie {first ? "tes appareils" : "un appareil"}</h1>
+  <p>Une seule fois, avec un code. Ensuite, c’est automatique.</p>
 
   <section>
     <h2>Le code de cet ordinateur</h2>
     {#if snap.code}
       <output>{snap.code.slice(0, 3)} {snap.code.slice(3)}</output>
     {:else}
-      <button class="pill" onclick={() => api.newCode()}>Afficher un nouveau code</button>
+      <button class="pill" onclick={() => api.pairing(true)}>Afficher un nouveau code</button>
     {/if}
-    {#if snap.addresses.length}
-      <small>Adresse IP : {snap.addresses.join(" ou ")}</small>
-    {/if}
+    <dl>
+      <dt>Ordinateur</dt>
+      <dd>
+        Tape-le dans SkyDrop{#if manual && snap.addresses.length}<br /><small>Adresse IP : {snap.addresses.join(" ou ")}</small>{/if}
+      </dd>
+      {#if snap.web.length}
+        <dt>Téléphone</dt>
+        <dd>
+          Ouvre <b>{snap.web[0]}</b> dans le navigateur
+          {#if snap.web.length > 1}<br /><small>ou {snap.web.slice(1).join(" ou ")}</small>{/if}
+        </dd>
+      {/if}
+    </dl>
   </section>
 
   <section>
-    <h2>Ou tape le code de l’autre</h2>
+    <h2>Ou tape le code de l’autre ordinateur</h2>
     {#if manual}
       <input class="ip" bind:value={address} placeholder="Adresse IP, ex. 192.168.1.20" aria-label="Adresse IP de l’autre ordinateur" />
     {:else if snap.nearby.length > 1}
@@ -80,12 +92,14 @@
       {manual ? "Chercher automatiquement" : "Saisir l’adresse IP"}
     </button>
   </section>
+  {#if !first}<button class="link" onclick={() => api.pairing(false)}>Retour</button>{/if}
 </main>
 
 <style>
   main {
     position: absolute;
-    inset: 40px 26px auto;
+    z-index: 4;
+    inset: 38px 26px auto;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -98,7 +112,7 @@
   }
 
   p {
-    margin: -8px 8px 2px;
+    margin: -9px 8px 0;
     color: var(--ink-soft);
   }
 
@@ -107,7 +121,7 @@
     flex-direction: column;
     align-items: center;
     gap: 9px;
-    padding: 15px 18px;
+    padding: 13px 18px;
     border-radius: 22px;
     background: var(--card);
   }
@@ -126,6 +140,29 @@
     font-variant-numeric: tabular-nums;
   }
 
+  dl {
+    margin: 2px 0 0;
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    gap: 5px 14px;
+    text-align: left;
+  }
+
+  dt {
+    color: var(--ink-soft);
+  }
+
+  dd {
+    margin: 0;
+  }
+
+  dd b,
+  dd small {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
   small,
   .search {
     color: var(--ink-soft);
@@ -141,7 +178,7 @@
     flex-wrap: wrap;
     justify-content: center;
     gap: 6px;
-    max-height: 76px;
+    max-height: 70px;
     overflow: auto;
   }
 

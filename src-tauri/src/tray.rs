@@ -2,7 +2,7 @@
 
 use crate::{App, is_visible, set_visible};
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
@@ -32,8 +32,7 @@ pub fn build(app: &tauri::App) -> tauri::Result<()> {
             &item("open", "Ouvrir SkyDrop")?,
             &PredefinedMenuItem::separator(app)?,
             &start,
-            // Dans un sous-menu : un clic par erreur ne doit pas rompre la liaison.
-            &Submenu::with_items(app, "Relier un autre ordinateur", true, &[&item("forget", "Oublier l'ordinateur actuel")?])?,
+            &item("link", "Relier un appareil")?,
             &PredefinedMenuItem::separator(app)?,
             &item("quit", "Quitter SkyDrop")?,
         ],
@@ -55,8 +54,7 @@ pub fn build(app: &tauri::App) -> tauri::Result<()> {
                 // La coche dit la vérité, même si le système a refusé.
                 let _ = start.set_checked(auto.is_enabled().unwrap_or(false));
             }
-            "forget" => {
-                app.state::<App>().engine.forget();
+            "link" => {
                 set_visible(app, true);
                 app.state::<App>().engine.show_code(true);
             }

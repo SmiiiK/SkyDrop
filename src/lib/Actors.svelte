@@ -96,9 +96,10 @@
 <style>
   svg {
     position: absolute;
-    inset: 0;
+    /* Posée sur la colline : le ciel peut être plus haut que la scène. */
+    inset: auto 0 0;
     width: 100%;
-    height: 100%;
+    height: 540px;
     overflow: visible;
     pointer-events: none;
   }

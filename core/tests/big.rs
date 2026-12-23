@@ -17,7 +17,7 @@ async fn plus_de_4_go_sans_remplir_la_memoire() {
     f.write_all(b"fin").unwrap();
     drop(f);
     let start = std::time::Instant::now();
-    a.engine.send(vec![path]);
+    a.send(vec![path]);
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert_eq!((s.phase, r.phase), (Phase::Done, Phase::Done), "{s:?} {r:?}");
     let secs = start.elapsed().as_secs_f64();

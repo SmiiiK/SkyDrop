@@ -1,28 +1,74 @@
 <script lang="ts">
   // L'animation seule, avec de faux transferts. Absente de l'application.
-  import type { Transfer } from "./lib/api";
-  import Flight from "./lib/Flight.svelte";
-  import Mail from "./lib/Mail.svelte";
+  import type { api as Api, Device, Snapshot } from "./lib/api";
+  import Desk from "./lib/Desk.svelte";
+  import Pairing from "./lib/Pairing.svelte";
   import Sky from "./lib/Sky.svelte";
+  import type { Transfer } from "./lib/transfer";
 
-  let flight: Flight;
-  let mail: Mail;
-  let covered = $state(false);
+  let desk = $state<Desk>();
   let refuse = false;
   let id = 0;
   let current: Transfer | null = null;
   let timer = 0;
   let items = $state(1);
-  let online = $state(true);
+
+  const device = (id: string, name: string, phone: boolean, online: boolean): Device => ({ id, name, phone, online, refused: false });
+  const snap: Snapshot = $state({
+    name: "MacBook Pro",
+    addresses: ["192.168.1.14"],
+    web: ["192.168.1.14:47821"],
+    devices: [device("a", "PC du bureau", false, true), device("b", "iPhone", true, true), device("c", "PC du salon", false, false)],
+    selected: "a",
+    full: false,
+    busy: null,
+    pairing: false,
+    nearby: [],
+    code: null,
+  });
+  const nothing = async () => {};
+  const api = {
+    snapshot: async () => snap,
+    transfers: async () => [],
+    pair: nothing,
+    pairing: async (open: boolean) => void ((snap.pairing = open), (snap.code = open ? "482913" : null)),
+    select: async (to: string) => void (snap.selected = to),
+    forget: async (gone: string) => {
+      snap.devices = snap.devices.filter((d) => d.id !== gone);
+      if (snap.selected === gone) snap.selected = snap.devices[0]?.id ?? null;
+      if (!snap.devices.length) snap.code = "482913";
+      count();
+    },
+    setAddress: nothing,
+    sendDropped: async () => run("send", 4),
+    cancel: async () => stop("Envoi annulé."),
+    note: async () => null,
+    sendClipboard: async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      if (refuse) throw "L'autre appareil est introuvable sur le réseau.";
+    },
+    copyNote: nothing,
+    dropNote: nothing,
+    reveal: async () => console.log("Téléchargements s'ouvre"),
+  } satisfies typeof Api;
+
+  const count = () => (snap.full = snap.devices.length >= 4);
+  // Un vrai glisser depuis le Finder marche aussi.
+  function dragging(e: DragEvent, how: "over" | "leave" | "drop") {
+    e.preventDefault();
+    if (how === "leave") desk?.drag(null);
+    else if (how === "over") desk?.drag({ x: e.clientX, y: e.clientY });
+    else desk?.drop({ x: e.clientX, y: e.clientY });
+  }
 
   function run(direction: "send" | "receive", seconds: number, fail = false, pause = false) {
     clearInterval(timer);
     const total = seconds * 118e6;
     const label = items > 1 ? `${items} éléments` : "Vacances à la mer.mov";
-    const t: Transfer = { id: ++id, direction, phase: "active", label, items, done: 0, total, speed: 118e6, error: null, cancelled: false, skipped: 0 };
+    const t: Transfer = { id: ++id, direction, phase: "active", label, items, done: 0, total, speed: 118e6, error: null, cancelled: false, skipped: 0, peer: snap.devices.find((d) => d.id === snap.selected)?.name ?? "", behind: null };
+    snap.busy = snap.selected;
     current = t;
-    if (direction === "send") flight.drag(false, { x: 210, y: 250 });
-    flight.update({ ...t });
+    desk?.update({ ...t });
     let start = performance.now();
     let resumeAt = 0;
     timer = setInterval(() => {
@@ -39,50 +85,34 @@
         pause = false;
         resumeAt = performance.now() + 3000;
         t.phase = "waiting";
-        return flight.update({ ...t });
+        return desk?.update({ ...t });
       }
       if (fail && t.done > total * 0.6) return stop("Connexion perdue. Rien d'incomplet n'a été gardé.");
       if (t.done >= total) {
         t.phase = "done";
+        snap.busy = null;
         clearInterval(timer);
       }
-      flight.update({ ...t });
+      desk?.update({ ...t });
     }, 100);
   }
 
   function stop(error: string) {
     clearInterval(timer);
-    if (current && current.phase === "active") flight.update({ ...current, phase: "failed", error });
+    snap.busy = null;
+    if (current && current.phase === "active") desk?.update({ ...current, phase: "failed", error });
     current = null;
   }
 </script>
 
 <div class="page">
-  <div class="window">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="window" ondragover={(e) => dragging(e, "over")} ondragleave={(e) => dragging(e, "leave")} ondrop={(e) => dragging(e, "drop")}>
     <Sky />
-    <Flight
-      bind:this={flight}
-      peer={{ name: "PC du bureau", online, refused: false }}
-      oncancel={() => stop("Envoi annulé.")}
-      onreveal={() => console.log("Téléchargements s'ouvre")}
-      onforget={() => {}}
-      onaddress={async () => {}}
-      {covered}
-    />
-    <Mail
-      bind:this={mail}
-      {online}
-      onsend={async () => {
-        await new Promise((r) => setTimeout(r, 40));
-        if (refuse) throw "L'autre ordinateur est introuvable sur le réseau.";
-      }}
-      oncopy={async () => {}}
-      ondiscard={() => {}}
-      onshown={(yes) => (covered = yes)}
-    />
+    {#if snap.devices.length}<Desk bind:this={desk} {snap} {api} />{:else}<Pairing {snap} {api} />{/if}
   </div>
   <nav>
-    <button class="pill" onpointerenter={() => flight.drag(true)} onpointerleave={() => flight.drag(false)}>Survole-moi (fichier au-dessus)</button>
+    <button class="pill" draggable="true">Fais-moi glisser sur la fenêtre</button>
     <button class="pill" onclick={() => run("send", 7)}>Envoyer un gros fichier</button>
     <button class="pill" onclick={() => run("send", 0.2)}>Envoyer un petit fichier</button>
     <button class="pill" onclick={() => run("receive", 6)}>Recevoir un gros fichier</button>
@@ -90,11 +120,12 @@
     <button class="pill" onclick={() => run("send", 24, false, true)}>Coupure puis reprise</button>
     <button class="pill" onclick={() => run("send", 6, true)}>Échec pendant l’envoi</button>
     <button class="pill" onclick={() => run("receive", 6, true)}>Échec à la réception</button>
-    <button class="pill" onclick={() => ((refuse = false), mail.send())}>Envoyer un texte</button>
-    <button class="pill" onclick={() => mail.receive({ id: ++id })}>Recevoir un texte</button>
-    <button class="pill" onclick={() => ((refuse = true), mail.send())}>Texte qui ne part pas</button>
+    <button class="pill" onclick={() => ((refuse = false), desk?.paste())}>Envoyer un texte</button>
+    <button class="pill" onclick={() => desk?.receive({ id: ++id })}>Recevoir un texte</button>
+    <button class="pill" onclick={() => ((refuse = true), desk?.paste())}>Texte qui ne part pas</button>
     <label><input type="number" min="1" max="120" bind:value={items} /> fichier(s) dans le colis</label>
-    <label><input type="checkbox" bind:checked={online} /> connecté</label>
+    {#each snap.devices as d (d.id)}<label><input type="checkbox" bind:checked={d.online} /> {d.name} connecté</label>{/each}
+    <button class="pill" disabled={snap.full} onclick={() => (snap.devices.push(device(String(++id), `Appareil ${id}`, false, true)), count())}>Ajouter un appareil</button>
   </nav>
 </div>
 

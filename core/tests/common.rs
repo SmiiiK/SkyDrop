@@ -1,7 +1,7 @@
 //! Deux SkyDrop complets sur cette machine, et un réseau qu'on peut abîmer.
 #![allow(dead_code)]
 
-use skydrop_core::{Config, Engine, Event, Phase, Transfer};
+use skydrop_core::{Config, DeviceView, Engine, Event, Phase, Transfer, Web};
 use std::fs;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -33,6 +33,10 @@ pub async fn start(name: &str, dir: Arc<tempfile::TempDir>) -> Computer {
         port: 0,
         discovery: false,
         stall: Duration::from_millis(1500),
+        web: Some(Web {
+            port: 0,
+            assets: Arc::new(|name| (name == "telephone.html").then(|| (b"<!doctype html>".to_vec(), "text/html".into()))),
+        }),
     })
     .await
     .unwrap();
@@ -40,6 +44,25 @@ pub async fn start(name: &str, dir: Arc<tempfile::TempDir>) -> Computer {
 }
 
 impl Computer {
+    /// L'appareil choisi.
+    pub fn peer(&self) -> Option<DeviceView> {
+        let s = self.engine.snapshot();
+        s.devices.into_iter().find(|d| Some(&d.id) == s.selected.as_ref())
+    }
+
+    /// L'identifiant de cet appareil dans la liste de `self`.
+    pub fn id_of(&self, name: &str) -> String {
+        self.engine.snapshot().devices.into_iter().find(|d| d.name == name).expect(name).id
+    }
+
+    pub fn send(&self, paths: Vec<PathBuf>) -> u64 {
+        self.engine.send(None, paths).unwrap()
+    }
+
+    pub fn forget(&self) {
+        self.engine.forget(&self.peer().unwrap().id).unwrap();
+    }
+
     pub fn addr(&self) -> String {
         format!("127.0.0.1:{}", self.engine.port())
     }
@@ -92,7 +115,7 @@ impl Computer {
 
     pub async fn online(&self, wanted: bool) {
         for _ in 0..400 {
-            if self.engine.snapshot().peer.is_some_and(|p| p.online == wanted) {
+            if self.peer().is_some_and(|p| p.online == wanted) {
                 return;
             }
             sleep(Duration::from_millis(25)).await;

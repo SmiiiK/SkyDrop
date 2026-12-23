@@ -11,6 +11,7 @@
   --ink-soft: #3f5d78;
   --on-hill: #1d4433;
   --card: rgb(255 255 255 / 0.78);
+  --sheet: #ffffff;
   --line: rgb(35 64 92 / 0.16);
   --accent: #c8452b;
   --on-accent: #ffffff;
@@ -43,6 +44,7 @@
     --ink-soft: #bcc9ea;
     --on-hill: #eef3ff;
     --card: rgb(20 30 66 / 0.8);
+    --sheet: #26346a;
     --line: rgb(226 234 255 / 0.2);
     --accent: #ff9a7d;
     --on-accent: #2a1210;
@@ -122,4 +124,18 @@ button {
 
 .pill:focus-visible {
   border-radius: 99px;
+}
+
+.dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--offline);
+  transition: background 0.3s;
+}
+
+.dot.online {
+  background: var(--online);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--online) 25%, transparent);
 }

@@ -1,6 +1,6 @@
 //! Annonce et recherche sur le réseau local, avec mDNS.
 
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::net::{IpAddr, SocketAddr};
 
 const SERVICE: &str = "_skydrop._tcp.local.";
@@ -29,9 +29,11 @@ impl Discovery {
         id: String,
         name: &str,
         port: u16,
-        on_change: impl Fn(Change) + Send + 'static,
+        on_change: impl Fn(Change) + Send + Sync + 'static,
     ) -> Result<Self, mdns_sd::Error> {
         let daemon = ServiceDaemon::new()?;
+        // Tout passe en IPv4.
+        daemon.disable_interface(IfKind::IPv6)?;
         let short: String = name.chars().take(60).collect();
         let props = [("id", id.as_str()), ("name", short.as_str())];
         let info = ServiceInfo::new(SERVICE, &id, &format!("skydrop-{id}.local."), "", port, &props[..])?

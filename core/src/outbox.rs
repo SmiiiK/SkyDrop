@@ -92,6 +92,14 @@ impl Parcel {
         Ok(())
     }
 
+    /// Taille du fichier, si le colis n'en contient qu'un.
+    pub fn single_file(&self) -> Option<u64> {
+        match &self.entries[..] {
+            [(Entry { kind: EntryKind::File { size, .. }, .. }, _)] => Some(*size),
+            _ => None,
+        }
+    }
+
     /// Octets déjà arrivés quand on reprend à `start`.
     pub fn bytes_before(&self, start: Start) -> u64 {
         let size = |(e, _): &(Entry, PathBuf)| match e.kind {
