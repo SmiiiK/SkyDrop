@@ -29,7 +29,7 @@ Mac, Windows, iPhone et Android. Sans compte, sans cloud, sans câble.
 
 | Appareil | Comment faire |
 | --- | --- |
-| **Windows** 10 ou 11 | Ouvre `SkyDrop_x64-setup.exe` |
+| **Windows** 10 ou 11 | Ouvre l’installateur (`…-setup.exe`) |
 | **Mac** (puce Apple, macOS 12 ou plus) | Glisse SkyDrop dans Applications |
 | **iPhone, iPad, Android** | Rien à installer, [une page suffit](#relier-un-téléphone) |
 
