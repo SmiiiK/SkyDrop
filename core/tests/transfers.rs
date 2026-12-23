@@ -161,14 +161,13 @@ async fn dossier_coupe_plusieurs_fois() {
 async fn annuler_pendant_l_attente() {
     for sender in [true, false] {
         let (mut a, mut b, c, _) = cut_short(CUT).await;
-        // Plus aucun octet ne passe, puis on annule d'un côté.
-        a.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
+        // Toute connexion est coupée dès ses premiers octets, puis on annule.
+        c.after.store(0, SeqCst);
         if sender { a.engine.cancel(1) } else { b.engine.cancel(1) }
         let first = if sender { a.finished().await } else { b.finished().await };
         assert!(first.cancelled, "{first:?}");
         // Le réseau revient : l'autre côté l'apprend, et tout est effacé.
         c.fault.store(0, SeqCst);
-        a.engine.force_route(Some(c.addr));
         let second = if sender { b.finished().await } else { a.finished().await };
         assert_eq!(second.error, Some(Error::PeerCancelled.to_string()), "envoi annulé : {sender}");
         b.assert_nothing_left();
