@@ -176,19 +176,18 @@ async fn annuler_pendant_l_attente() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn renvoyer_apres_avoir_relance_l_expediteur() {
-    let (mut a, mut b, c, data) = cut_short(CUT).await;
-    // SkyDrop est fermé sur l'expéditeur : la file est perdue, pas le début reçu.
-    a.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
+    let (old, mut b, c, data) = cut_short(CUT).await;
+    // SkyDrop est relancé sur l'expéditeur : la file est perdue, pas le début reçu.
+    old.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
+    let a = start("Mac", old.dir.clone()).await;
+    a.engine.force_route(Some(c.addr));
     b.engine.force_route(Some(a.addr().parse().unwrap()));
     let r = b.finished().await;
     assert_eq!(r.error, Some(Error::Interrupted.to_string()));
     assert!(b.received().is_empty());
-    a.engine.cancel(1);
-    a.finished().await;
 
     c.fault.store(0, SeqCst);
     a.engine.send(vec![a.dir.path().join("film.mov")]);
-    a.engine.force_route(Some(c.addr));
     let r = b.until(|t| t.done > 0).await;
     assert!(r.done >= 4 * MO as u64, "reparti de zéro : {r:?}");
     let r = b.finished().await;

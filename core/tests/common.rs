@@ -16,11 +16,15 @@ use tokio::time::{sleep, timeout};
 pub struct Computer {
     pub engine: Engine,
     pub events: UnboundedReceiver<Event>,
-    pub dir: tempfile::TempDir,
+    pub dir: Arc<tempfile::TempDir>,
 }
 
 pub async fn computer(name: &str) -> Computer {
-    let dir = tempfile::tempdir().unwrap();
+    start(name, Arc::new(tempfile::tempdir().unwrap())).await
+}
+
+/// Démarre SkyDrop sur un dossier, neuf ou déjà utilisé par une autre session.
+pub async fn start(name: &str, dir: Arc<tempfile::TempDir>) -> Computer {
     let (engine, events) = Engine::start(Config {
         data_dir: dir.path().join("données"),
         downloads: dir.path().join("Téléchargements"),
