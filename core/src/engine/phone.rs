@@ -62,14 +62,16 @@ enum News {
 /// Un téléchargement en cours. Le laisser tomber avant `taken` le dit interrompu.
 pub(super) struct Pull {
     turn: u64,
-    ended: Arc<AtomicBool>,
+    /// Répond quand tout a été lu et confié à la connexion ; muet si ça a raté.
+    ended: oneshot::Receiver<()>,
     news: mpsc::UnboundedSender<News>,
 }
 
 impl Pull {
     /// La connexion s'est bien refermée. Si tout était parti, le fichier est arrivé.
-    pub(super) fn closed_cleanly(self) {
-        if self.ended.load(Relaxed) {
+    pub(super) async fn closed_cleanly(mut self) {
+        // Le téléphone peut raccrocher avant que la lecture ait fini de le dire.
+        if (&mut self.ended).await.is_ok() {
             let _ = self.news.send(News::Taken);
         }
     }
@@ -297,13 +299,15 @@ impl Engine {
         shelf.flow.bytes.store(from, Relaxed);
         let _ = shelf.news.send(News::Started);
         let (tx, body) = mpsc::channel(PIPELINE);
-        let ended = Arc::new(AtomicBool::new(false));
+        let (end, ended) = oneshot::channel();
         let out = Out { tx, turn, flow: shelf.flow.clone() };
-        let (parcel, single, end) = (shelf.parcel.clone(), shelf.size.is_some(), ended.clone());
+        let (parcel, single) = (shelf.parcel.clone(), shelf.size.is_some());
         self.0.handle.spawn_blocking(move || {
             let sent = if single { copy(&parcel, from, &out) } else { zip(&parcel, &out) };
             match sent {
-                Ok(()) => end.store(true, Relaxed),
+                Ok(()) => {
+                    let _ = end.send(());
+                }
                 // Coupe la connexion : le navigateur doit voir que ce n'est pas complet.
                 Err(e) => drop(out.tx.blocking_send(Err(e))),
             }

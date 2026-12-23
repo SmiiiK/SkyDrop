@@ -165,7 +165,7 @@ impl Engine {
             end = timeout(Duration::from_secs(30), hung_up(&mut io)).await.ok();
         }
         if let (Some(pull), Some(true)) = (pull, end) {
-            pull.closed_cleanly();
+            pull.closed_cleanly().await;
         }
     }
 
