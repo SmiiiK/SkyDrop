@@ -70,17 +70,20 @@ impl Computer {
         self.until(|t| matches!(t.phase, Phase::Done | Phase::Failed)).await
     }
 
+    /// Un disque lent a le droit de prendre son temps ; seul un transfert qui
+    /// n'avance plus du tout est un échec.
     pub async fn until(&mut self, ok: impl Fn(&Transfer) -> bool) -> Transfer {
-        timeout(Duration::from_secs(50), async {
-            loop {
-                match self.events.recv().await.expect("moteur arrêté") {
-                    Event::Transfer(t) if ok(&t) => return t,
-                    _ => {}
-                }
+        let start = std::time::Instant::now();
+        let mut last = None;
+        loop {
+            match timeout(Duration::from_secs(50), self.events.recv()).await {
+                Ok(Some(Event::Transfer(t))) if ok(&t) => return t,
+                Ok(Some(Event::Transfer(t))) => last = Some(t),
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("moteur arrêté"),
+                Err(_) => panic!("plus rien depuis 50 s (après {:?}) : {last:?}", start.elapsed()),
             }
-        })
-        .await
-        .expect("transfert jamais terminé")
+        }
     }
 
     pub async fn online(&self, wanted: bool) {

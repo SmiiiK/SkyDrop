@@ -4,7 +4,7 @@ Envoie des fichiers et des dossiers entre un Mac (Apple Silicon) et un PC Window
 
 ## Installer sans rien compiler
 
-À chaque envoi de code, GitHub prépare les deux installateurs : onglet **Actions** → dernière exécution → **Artifacts** en bas de page (`Skydrop-Mac` et `Skydrop-Windows`).
+À chaque envoi de code, GitHub prépare l'installateur Windows : onglet **Actions** → dernière exécution réussie → **Artifacts** en bas de page → `Skydrop-Windows`. Pour obtenir aussi la version Mac : **Actions** → **Compiler** → **Run workflow**.
 
 L'app n'est pas signée par un certificat payant. Au premier lancement d'une version téléchargée :
 
