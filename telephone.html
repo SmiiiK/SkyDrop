@@ -6,8 +6,9 @@
     <meta name="viewport" content="width=400, viewport-fit=cover" />
     <meta name="theme-color" content="#a9d6f7" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0e1735" media="(prefers-color-scheme: dark)" />
-    <link rel="icon" href="/src-tauri/icons/128x128.png" />
-    <link rel="apple-touch-icon" href="/src-tauri/icons/128x128@2x.png" />
+    <!-- Placée dans la page même : Safari refuse d'aller chercher une icône à part,
+         car il ne connaît pas le certificat de l'ordinateur. -->
+    <link rel="icon" type="image/png" sizes="180x180" href="/src/icon-phone.png?inline" />
     <title>SkyDrop</title>
   </head>
   <body>
