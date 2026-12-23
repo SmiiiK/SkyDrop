@@ -20,6 +20,8 @@ use std::io;
 
 pub const WEB_PORT: u16 = 47821;
 const COOKIE: &str = "skydrop";
+/// Le temps laissé au navigateur pour raccrocher de lui-même après un colis.
+const FAREWELL: Duration = Duration::from_secs(3);
 /// La page redemande son état sans arrêt ; sans nouvelle, on la fait patienter.
 const HOLD_POLL: Duration = Duration::from_secs(10);
 const MAX_LIST: usize = 4 * 1024 * 1024;
@@ -28,6 +30,19 @@ const MAX_LIST: usize = 4 * 1024 * 1024;
 pub type Assets = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
 
 type Answer = Response<BoxBody<Bytes, io::Error>>;
+
+/// Attend que l'autre côté raccroche. Faux si la connexion a été coupée.
+async fn hung_up(io: &mut (impl tokio::io::AsyncRead + Unpin)) -> bool {
+    let mut rest = [0; 64];
+    loop {
+        match tokio::io::AsyncReadExt::read(io, &mut rest).await {
+            Ok(0) => return true,
+            Ok(_) => {}
+            // Raccrocher sans la formule de politesse de TLS est courant.
+            Err(e) => return e.kind() == io::ErrorKind::UnexpectedEof,
+        }
+    }
+}
 
 fn full(status: StatusCode, kind: &str, body: impl Into<Bytes>) -> Answer {
     let mut r = Response::new(Full::new(body.into()).map_err(|e: Infallible| match e {}).boxed());
@@ -139,24 +154,18 @@ impl Engine {
         let pull = lock(&pull).take();
         let Ok(parts) = parts else { return };
         let mut io = parts.io.into_inner();
-        let closed = timeout(HANDSHAKE, io.shutdown()).await;
-        // Le navigateur ne raccroche à son tour qu'une fois tout reçu : c'est le
-        // seul accusé de réception qu'un simple téléchargement peut donner.
-        if let (Some(pull), Ok(Ok(()))) = (pull, closed) {
-            let mut rest = [0; 64];
-            let gone = async {
-                loop {
-                    match tokio::io::AsyncReadExt::read(&mut io, &mut rest).await {
-                        Ok(0) => return true,
-                        Ok(_) => {}
-                        // Raccrocher sans la formule de politesse de TLS est courant.
-                        Err(e) => return e.kind() == io::ErrorKind::UnexpectedEof,
-                    }
-                }
-            };
-            if timeout(Duration::from_secs(30), gone).await == Ok(true) {
-                pull.closed_cleanly();
-            }
+        // Le navigateur ne raccroche qu'une fois tout reçu : c'est le seul accusé
+        // de réception qu'un simple téléchargement peut donner. On le laisse faire
+        // le premier : un au revoir resté non lu passerait pour une coupure.
+        let mut end = None;
+        if pull.is_some() {
+            end = timeout(FAREWELL, hung_up(&mut io)).await.ok();
+        }
+        if end.is_none() && let Ok(Ok(())) = timeout(HANDSHAKE, io.shutdown()).await && pull.is_some() {
+            end = timeout(Duration::from_secs(30), hung_up(&mut io)).await.ok();
+        }
+        if let (Some(pull), Some(true)) = (pull, end) {
+            pull.closed_cleanly();
         }
     }
 

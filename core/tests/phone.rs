@@ -8,11 +8,13 @@ use hyper::{Request, Response, StatusCode, body::Incoming};
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use skydrop_core::{Direction, Error, Lang, Phase};
-use std::fs;
+use std::{fs, io};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 use tokio::net::TcpStream;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::sleep;
 
 const MO: usize = 1024 * 1024;
@@ -489,4 +491,90 @@ async fn le_telephone_attend_aussi_son_tour() {
     assert_eq!(mac.finished().await.peer, "PC");
     assert_eq!(pc.finished().await.phase, Phase::Done);
     assert_eq!(mac.received(), ["a", "pc.txt"]);
+}
+
+/// Suit les paquets TLS un à un et, si on le veut, cesse de lire devant l'au revoir :
+/// le seul paquet de 19 octets.
+struct Sip {
+    tcp: TcpStream,
+    header: Vec<u8>,
+    left: usize,
+    goodbye: bool,
+    deaf: bool,
+}
+
+impl AsyncRead for Sip {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        if self.deaf && self.goodbye {
+            return Poll::Pending;
+        }
+        let mut one = [0];
+        let mut small = ReadBuf::new(&mut one);
+        ready!(Pin::new(&mut self.tcp).poll_read(cx, &mut small))?;
+        buf.put_slice(small.filled());
+        if let [byte] = *small.filled() {
+            if self.left > 0 {
+                self.left -= 1;
+            } else {
+                self.header.push(byte);
+                if let [_, _, _, high, low] = self.header[..] {
+                    self.left = u16::from_be_bytes([high, low]) as usize;
+                    self.goodbye = self.left == 19;
+                    self.header.clear();
+                }
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Sip {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.tcp).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.tcp).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.tcp).poll_shutdown(cx)
+    }
+}
+
+/// Un navigateur raccroche dès le dernier octet, ou attend que l'ordinateur le
+/// fasse. Dans les deux cas il a tout : le colis ne doit pas être reproposé.
+#[tokio::test(flavor = "multi_thread")]
+async fn raccrocher_apres_le_dernier_octet() {
+    let mut mac = computer("Mac").await;
+    let phone = Phone::paired(&mac).await;
+    let _page = phone.stay();
+    mac.online(true).await;
+    for wait_for_the_end in [false, true] {
+        mac.send(vec![mac.file("a.bin", &[7; 5000])]);
+        let path = phone.until(|v| v["parcel"].is_string()).await["parcel"].as_str().unwrap().to_owned();
+        let tcp = TcpStream::connect(("127.0.0.1", phone.port)).await.unwrap();
+        let tcp = Sip { tcp, header: vec![], left: 0, goodbye: false, deaf: !wait_for_the_end };
+        let tls = tokio_rustls::TlsConnector::from(Arc::new(trusting::config()));
+        let mut io = tls.connect("skydrop.local".try_into().unwrap(), tcp).await.unwrap();
+        io.write_all(format!("GET {path} HTTP/1.1\r\nhost: x\r\n\r\n").as_bytes()).await.unwrap();
+        let mut got = vec![];
+        while !got.ends_with(&[7; 5000]) {
+            assert!(io.read_buf(&mut got).await.unwrap() > 0);
+        }
+        if wait_for_the_end {
+            assert_eq!(io.read_buf(&mut got).await.unwrap(), 0);
+        } else {
+            // Le temps que tout ce que l'ordinateur ajouterait soit déjà là, sans être lu.
+            sleep(Duration::from_millis(300)).await;
+        }
+        // Sans formule de politesse. S'il reste des octets non lus, Windows et
+        // Linux annoncent une coupure ; macOS non, alors on l'imite.
+        let tcp = io.into_inner().0.tcp;
+        if tcp.try_read(&mut [0; 64]).is_ok_and(|n| n > 0) {
+            tcp.set_zero_linger().unwrap();
+        }
+        drop(tcp);
+        mac.until(|t| t.phase == Phase::Active).await;
+        let t = mac.until(|t| matches!(t.phase, Phase::Done | Phase::Failed | Phase::Offered)).await;
+        assert_eq!(t.phase, Phase::Done, "attendre la fin : {wait_for_the_end}");
+    }
 }
