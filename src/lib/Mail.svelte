@@ -388,7 +388,8 @@
     transform: none;
   }
 
-  .corner:has(.sending) .tip {
+  /* Plus précis que les règles de survol ci-dessus. */
+  .corner:has(.send.sending) .tip:not(.shown) {
     opacity: 0;
   }
 
