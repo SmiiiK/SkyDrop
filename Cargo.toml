@@ -3,7 +3,9 @@ resolver = "3"
 members = ["core", "src-tauri"]
 
 [workspace.package]
-version = "0.2.1"
+# Fixe exprès : la vraie version est dans tauri.conf.json. La changer ici ferait
+# recompiler toutes les bibliothèques à chaque publication.
+version = "0.0.0"
 edition = "2024"
 
 [profile.release]

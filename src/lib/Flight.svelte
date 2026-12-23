@@ -25,6 +25,8 @@
   let dragging = $state(false);
   let landed = $state(false);
   let settled = $state(true);
+  /** Le colis reçu est en train de s'ouvrir. */
+  let opening = $state(false);
   let askAddress = $state(false);
   let address = $state("");
   let addressError = $state("");
@@ -44,6 +46,7 @@
     if (at) droppedAt = { x: Math.min(330, Math.max(70, at.x)), y: Math.min(330, Math.max(150, at.y)) };
     if (!at && settled) {
       if (on && shown) shown = null;
+      opening = false;
       stage?.hover(on);
     }
   }
@@ -66,6 +69,7 @@
     shown = t;
     settled = false;
     landed = false;
+    opening = false;
     began = performance.now();
     pace = paced = left = 0;
     stage?.begin(t.direction, t.direction === "send" ? droppedAt : undefined);
@@ -91,6 +95,18 @@
     const seconds = (t.total - t.done) / pace;
     // Inutile pour ce qui sera fini avant d'avoir été lu.
     if (left || (now - began > 1500 && seconds > 8)) left = seconds;
+  }
+
+  /** Le colis s'ouvre, le dossier apparaît, puis on peut de nouveau envoyer. */
+  function open(id: number) {
+    if (opening) return;
+    opening = true;
+    const wait = stage?.unpack(() => {
+      if (!opening) return;
+      opening = false;
+      shown = null;
+    });
+    setTimeout(() => onreveal(id), wait ?? 0);
   }
 
   function onsettled() {
@@ -173,7 +189,7 @@
   {const t = $derived(shown)}
   <footer>
     {#if landed && t.direction === "receive"}
-      <button class="open" onclick={() => onreveal(t.id)}>
+      <button class={["open", { opening }]} onclick={() => open(t.id)}>
         <span class="hit"></span>
         <strong>{t.label}</strong>
         <span class="link">{status}</span>
@@ -249,9 +265,16 @@
     text-align: center;
     border: 2px dashed color-mix(in srgb, var(--ink) 28%, transparent);
     border-radius: 28px;
+    animation: appear 0.25s both;
     transition:
       border-color 0.2s,
       background 0.2s;
+  }
+
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
   }
 
   .zone.dragging {
@@ -348,6 +371,12 @@
     align-items: center;
     gap: 3px;
     max-width: 100%;
+    transition: opacity 0.25s;
+  }
+
+  .open.opening {
+    opacity: 0;
+    pointer-events: none;
   }
 
   /* Agrandit la zone cliquable jusqu'au colis posé au-dessus. */

@@ -20,7 +20,7 @@
   let paper: Paper | undefined;
 
   let note = $state<Note | null>(null);
-  let card = $state<"hidden" | "open" | "copied" | "leaving">("hidden");
+  let card = $state<"hidden" | "open" | "copied" | "leaving" | "dropped">("hidden");
   let sending = $state(false);
   let message = $state<{ text: string; error: boolean } | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -81,17 +81,17 @@
     }
     if (note?.id !== id) return;
     card = "copied";
-    closing = setTimeout(leave, 1000);
+    closing = setTimeout(() => leave(), 1000);
   }
 
   function discard() {
     if (!note || card !== "open") return;
     ondiscard(note.id);
-    leave();
+    leave("dropped");
   }
 
-  function leave() {
-    card = "leaving";
+  function leave(how: "leaving" | "dropped" = "leaving") {
+    card = how;
     closing = setTimeout(() => {
       card = "hidden";
       note = null;
@@ -125,7 +125,7 @@
       <!-- Toujours les mêmes traits : le vrai texte peut être un mot de passe. -->
       <svg class="hidden-text" viewBox="0 0 216 48" aria-hidden="true"><path d="M3 6H205M3 24H180M3 42H112" /></svg>
       <span class="action">
-        {#if card === "open"}
+        {#if card === "open" || card === "dropped"}
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6.500" width="9.500" height="11" rx="2.500" /><path d="M13 3.500H6A2.500 2.500 0 0 0 3.500 6V13.500" /></svg>
           Copier
         {:else}
@@ -248,6 +248,17 @@
     transform: translate(-50%, -78%) scale(0.92);
   }
 
+  /* Jetée : elle tombe, au lieu de s'envoler comme une feuille copiée. */
+  .card.dropped {
+    opacity: 0;
+    transform: translate(-50%, -26%) rotate(5deg) scale(0.86);
+  }
+
+  .card.leaving,
+  .card.dropped {
+    pointer-events: none;
+  }
+
   .text {
     position: absolute;
     inset: 0;
@@ -302,10 +313,11 @@
 
   .close {
     position: absolute;
-    top: 4px;
-    right: 4px;
-    width: 28px;
-    height: 28px;
+    z-index: 1;
+    top: 0;
+    right: 0;
+    width: 40px;
+    height: 40px;
     display: grid;
     place-items: center;
     color: var(--paper-ink);
@@ -416,7 +428,8 @@
     .send {
       transition: opacity 0.2s;
     }
-    .card.leaving {
+    .card.leaving,
+    .card.dropped {
       transform: translate(-50%, -50%);
     }
   }

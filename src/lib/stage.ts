@@ -12,6 +12,10 @@ export type Parts = {
   chute: SVGGElement;
   route: SVGPathElement;
   trail: SVGPathElement;
+  inside: SVGGElement;
+  flaps: SVGGElement;
+  sheets: SVGGElement;
+  sparks: SVGGElement;
 };
 
 type Scene = Generator<void, void, number>;
@@ -24,18 +28,24 @@ export const GROUND = 393;
 const ROPE = 30;
 const HALF = 20;
 const PICKUP = 104;
+/** Ouverture du colis : durée, et moment où les fichiers en sortent. */
+const UNPACK = 1.55;
+const POP_OUT = 0.38;
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const soft = (t: number) => t * t * (3 - 2 * t);
 const out = (t: number) => 1 - (1 - t) ** 3;
 const into = (t: number) => t * t;
+/** Où en est l'étape qui va de `a` à `b`. */
+const part = (t: number, a: number, b: number) => clamp((t - a) / (b - a), 0, 1);
 const pop = (t: number) => 1 + 2.7 * (t - 1) ** 3 + 1.7 * (t - 1) ** 2;
 
 export class Stage {
   private plane = { x: -90, y: 150, face: 1, tilt: 0 };
   private parcel = { x: 0, y: 0, angle: 0, scale: 0, squash: 0, alpha: 1 };
   private chute = { open: 0, alpha: 1, lean: 0 };
+  private box = { open: 0, rise: 0, fade: 0, spark: 0 };
   private hung = false;
   private swing = { angle: 0, speed: 0, vx: 0, x: 0 };
   private routeFrom: Point | null = null;
@@ -80,6 +90,18 @@ export class Stage {
     this.rate = 1;
     this.landed(false);
     this.play(direction === "send" ? this.send(at) : this.receive());
+  }
+
+  /** Ouvre le colis posé. Rend le délai, en ms, avant que les fichiers en sortent. */
+  unpack(done: () => void): number {
+    if (this.reduced()) {
+      this.clearParcel();
+      this.draw();
+      done();
+      return 0;
+    }
+    this.play(this.opening(done));
+    return POP_OUT * 1000;
   }
 
   progress(value: number) {
@@ -239,6 +261,29 @@ export class Stage {
     this.put(-90, 130);
   }
 
+  /** Les rabats s'ouvrent, les fichiers s'envolent, le carton s'efface. */
+  private *opening(done: () => void): Scene {
+    const { parcel, box } = this;
+    yield* this.tween(UNPACK, (p) => {
+      const t = p * UNPACK;
+      // Le carton se tasse, puis s'étire quand tout jaillit.
+      const press = part(t, 0, 0.16);
+      const spring = part(t, 0.16, 0.7);
+      parcel.squash = t < 0.16 ? soft(press) * 1.3 : Math.cos(spring * 11) * 1.3 * (1 - spring) ** 2;
+      parcel.y = GROUND;
+      box.open = pop(part(t, 0.16, 0.52));
+      box.rise = part(t, 0.26, 0.92);
+      box.spark = part(t, 0.24, 0.95);
+      box.fade = into(part(t, 0.86, 1.2));
+      const gone = part(t, 1.15, UNPACK);
+      parcel.scale = 1 - into(gone) * 0.55;
+      parcel.alpha = 1 - soft(gone);
+      parcel.y = GROUND + into(gone) * 9;
+    });
+    this.clearParcel();
+    done();
+  }
+
   /** La voile retombe derrière le colis. */
   private *fold(): Scene {
     yield* this.tween(0.55, (t) => {
@@ -338,6 +383,7 @@ export class Stage {
   private resetParcel(at: Point) {
     this.hung = false;
     this.chute = { open: 0, alpha: 1, lean: 0 };
+    this.box = { open: 0, rise: 0, fade: 0, spark: 0 };
     this.parcel = { x: at.x, y: at.y, angle: 0, scale: 0, squash: 0, alpha: 1 };
   }
 
@@ -438,6 +484,8 @@ export class Stage {
       `translate(0 -18) rotate(${chute.lean}) scale(${Math.min(1.08, 0.35 + o * 0.65)} ${o}) translate(0 18)`,
     );
 
+    this.drawBox();
+
     const from = this.routeFrom;
     parts.route.style.opacity = from ? "0.35" : "0";
     parts.trail.style.opacity = from ? "0.95" : "0";
@@ -446,5 +494,36 @@ export class Stage {
       const t = clamp((plane.x - from.x) / (this.routeTo.x - from.x), 0, 1);
       parts.trail.setAttribute("d", `M${from.x} ${from.y}L${mix(from.x, this.routeTo.x, t)} ${mix(from.y, this.routeTo.y, t)}`);
     }
+  }
+
+  private drawBox() {
+    const { box, parts } = this;
+    const open = box.open > 0;
+    parts.inside.style.opacity = parts.flaps.style.opacity = open ? "1" : "0";
+    parts.sheets.style.opacity = open ? String(1 - box.fade) : "0";
+    parts.sparks.style.opacity = open && box.spark < 1 ? "1" : "0";
+    if (!open) return;
+
+    const [left, right] = parts.flaps.children;
+    left.setAttribute("transform", `translate(-21 -17) rotate(${-208 * box.open})`);
+    right.setAttribute("transform", `translate(21 -17) scale(-1 1) rotate(${-208 * box.open})`);
+
+    const sheets = [...parts.sheets.children];
+    const middle = (sheets.length - 1) / 2;
+    sheets.forEach((sheet, i) => {
+      const side = i - middle;
+      // Celui du milieu part en premier et monte le plus haut.
+      const r = part(box.rise, Math.abs(side) * 0.14, 1);
+      const y = -2 - out(r) * (76 - Math.abs(side) * 12) - box.fade * 26;
+      const turn = side * 15 * out(r) + Math.sin(r * 7) * 7 * (1 - r);
+      sheet.setAttribute("transform", `translate(${side * 31 * out(r)} ${y}) rotate(${turn}) scale(${mix(0.72, 1, out(r))})`);
+    });
+
+    const dots = [...parts.sparks.children];
+    dots.forEach((dot, i) => {
+      const a = mix(-168, -12, i / (dots.length - 1)) * (Math.PI / 180);
+      const far = out(box.spark) * (i % 2 ? 62 : 48);
+      dot.setAttribute("transform", `translate(${Math.cos(a) * far} ${-18 + Math.sin(a) * far + into(box.spark) * 16}) scale(${1 - into(box.spark)})`);
+    });
   }
 }

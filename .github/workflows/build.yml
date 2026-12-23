@@ -11,6 +11,8 @@ concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Les tests et l'installateur se préparent en même temps. L'installateur n'est
+  # bon à prendre que si les deux sont verts.
   build:
     strategy:
       fail-fast: false
@@ -18,23 +20,36 @@ jobs:
         # Les minutes Mac coûtent dix fois plus sur le quota gratuit : ce côté
         # ne tourne que lancé à la main, avec « Run workflow ».
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest","macos-latest"]' || '["windows-latest"]') }}
+        job: [tests, installeur]
+    name: ${{ matrix.job }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
+        if: matrix.job == 'installeur'
         with: { node-version: lts/*, cache: npm }
+      # Les bibliothèques déjà compilées resservent, même si l'une a changé.
       - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
-      - run: npm ci
-      - run: npm run check
-      - run: cargo test --release -p skydrop-core
-      - run: cargo test --release -p skydrop-core --test big -- --ignored --nocapture
-      - run: npx tauri build --bundles ${{ matrix.os == 'macos-latest' && 'dmg' || 'nsis' }}
+          key: ${{ matrix.os }}-${{ matrix.job }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ matrix.os }}-${{ matrix.job }}-
+            ${{ matrix.os }}-
+      - if: matrix.job == 'tests'
+        run: cargo test --release -p skydrop-core
+      - if: matrix.job == 'tests'
+        run: cargo test --release -p skydrop-core --test big -- --ignored --nocapture
+      - if: matrix.job == 'installeur'
+        run: npm ci
+      - if: matrix.job == 'installeur'
+        run: npm run check
+      - if: matrix.job == 'installeur'
+        run: npx tauri build --bundles ${{ matrix.os == 'macos-latest' && 'dmg' || 'nsis' }}
       - uses: actions/upload-artifact@v7
+        if: matrix.job == 'installeur'
         with:
           name: ${{ matrix.os == 'macos-latest' && 'SkyDrop-Mac' || 'SkyDrop-Windows' }}
           path: |

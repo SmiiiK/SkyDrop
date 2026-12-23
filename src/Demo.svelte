@@ -64,7 +64,7 @@
       bind:this={flight}
       peer={{ name: "PC du bureau", online, refused: false }}
       oncancel={() => stop("Envoi annulé.")}
-      onreveal={() => alert("Ouvrirait Téléchargements, avec le fichier sélectionné.")}
+      onreveal={() => console.log("Téléchargements s'ouvre")}
       onforget={() => {}}
       onaddress={async () => {}}
       {covered}
