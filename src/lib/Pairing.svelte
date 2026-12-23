@@ -66,7 +66,7 @@
     {:else if targetName}
       <span class="found">{targetName}</span>
     {:else}
-      <span class="search">Recherche… Ouvre Skydrop sur l’autre ordinateur.</span>
+      <span class="search">Recherche… Ouvre SkyDrop sur l’autre ordinateur.</span>
     {/if}
 
     {#if manual || target}

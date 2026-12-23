@@ -38,11 +38,11 @@ pub enum Error {
     TextTooLong,
     #[error("Code incorrect.")]
     BadCode,
-    #[error("Aucun code actif sur l'autre ordinateur. Ouvre Skydrop là-bas et affiche un nouveau code.")]
+    #[error("Aucun code actif sur l'autre ordinateur. Ouvre SkyDrop là-bas et affiche un nouveau code.")]
     NoCode,
     #[error("Adresse invalide. Exemple : 192.168.1.20")]
     BadAddress,
-    #[error("Les deux ordinateurs ne se comprennent pas. Installe la même version de Skydrop des deux côtés.")]
+    #[error("Les deux ordinateurs ne se comprennent pas. Installe la même version de SkyDrop des deux côtés.")]
     Protocol,
 }
 

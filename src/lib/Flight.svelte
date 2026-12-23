@@ -162,7 +162,7 @@
         </form>
         {#if addressError}<span role="alert">{addressError}</span>{/if}
       {:else}
-        <span>Ouvre Skydrop sur cet ordinateur</span>
+        <span>Ouvre SkyDrop sur cet ordinateur</span>
         <button class="link" onclick={() => (askAddress = true)}>Saisir son adresse IP</button>
       {/if}
     {/if}

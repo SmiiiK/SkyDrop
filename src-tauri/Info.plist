@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Skydrop cherche ton autre ordinateur sur le réseau local et lui envoie tes fichiers.</string>
+  <string>SkyDrop cherche ton autre ordinateur sur le réseau local et lui envoie tes fichiers.</string>
   <key>NSBonjourServices</key>
   <array><string>_skydrop._tcp</string></array>
   <key>NSDownloadsFolderUsageDescription</key>
-  <string>Skydrop y dépose les fichiers reçus.</string>
+  <string>SkyDrop y dépose les fichiers reçus.</string>
 </dict>
 </plist>

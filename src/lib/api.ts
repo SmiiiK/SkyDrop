@@ -23,7 +23,8 @@ export type Snapshot = {
 };
 
 /** Un texte reçu, dont la page ne connaît que le début. */
-export type Note = { id: number; preview: string };
+/** Un texte reçu. Son contenu ne vient jamais dans la fenêtre : il peut être secret. */
+export type Note = { id: number };
 
 export const api = {
   snapshot: () => invoke<Snapshot>("snapshot"),

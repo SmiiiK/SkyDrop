@@ -108,11 +108,10 @@ pub struct Snapshot {
     pub code: Option<String>,
 }
 
-/// Un texte reçu, dont on ne montre que le début.
+/// Un texte reçu. Son contenu n'est jamais affiché : ce peut être un mot de passe.
 #[derive(Clone, Debug, Serialize)]
 pub struct Note {
     pub id: u64,
-    pub preview: String,
 }
 
 #[derive(Clone, Debug)]
@@ -407,7 +406,7 @@ impl Engine {
         let (mut r, mut w) = tokio::io::split(conn);
         let request = match timeout(HANDSHAKE, wire::expect::<_, Request>(&mut r, MAX_HELLO)).await {
             Ok(Ok(request)) => request,
-            // Sans doute une autre version de Skydrop : autant le dire.
+            // Sans doute une autre version de SkyDrop : autant le dire.
             Ok(Err(e @ Error::Protocol)) => return fault(&mut r, &mut w, &e).await,
             _ => return,
         };
@@ -1154,7 +1153,7 @@ impl Engine {
 
     async fn watch_parked(self, slot: String, token: u64, mut cancel: watch::Receiver<bool>) {
         let grace = self.0.cfg.stall * 2;
-        // L'autre ordinateur est revenu mais ne reprend pas : Skydrop y a sans
+        // L'autre ordinateur est revenu mais ne reprend pas : SkyDrop y a sans
         // doute été relancé. On cesse d'attendre, en gardant le début reçu.
         let ignored = async {
             let mut since = None;
@@ -1330,10 +1329,7 @@ impl Engine {
 
     /// Le dernier texte reçu, tant qu'il n'a été ni copié ni jeté.
     pub fn note(&self) -> Option<Note> {
-        lock(&self.0.state)
-            .note
-            .as_ref()
-            .map(|(id, text)| Note { id: *id, preview: text.trim_start().chars().take(400).collect() })
+        lock(&self.0.state).note.as_ref().map(|(id, _)| Note { id: *id })
     }
 
     pub fn note_text(&self, id: u64) -> Option<String> {

@@ -91,7 +91,7 @@
     <button class="pill" onclick={() => run("send", 6, true)}>Échec pendant l’envoi</button>
     <button class="pill" onclick={() => run("receive", 6, true)}>Échec à la réception</button>
     <button class="pill" onclick={() => ((refuse = false), mail.send())}>Envoyer un texte</button>
-    <button class="pill" onclick={() => mail.receive({ id: ++id, preview: "Rendez-vous samedi à 10 h devant la gare.\nhttps://exemple.fr/itineraire" })}>Recevoir un texte</button>
+    <button class="pill" onclick={() => mail.receive({ id: ++id })}>Recevoir un texte</button>
     <button class="pill" onclick={() => ((refuse = true), mail.send())}>Texte qui ne part pas</button>
     <label><input type="number" min="1" max="120" bind:value={items} /> fichier(s) dans le colis</label>
     <label><input type="checkbox" bind:checked={online} /> connecté</label>

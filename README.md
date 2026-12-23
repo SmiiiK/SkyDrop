@@ -1,10 +1,10 @@
-# Skydrop
+# SkyDrop
 
 Envoie des fichiers et des dossiers entre un Mac (Apple Silicon) et un PC Windows, en direct sur le réseau local. Pas de compte, pas de cloud.
 
 ## Installer sans rien compiler
 
-À chaque envoi de code, GitHub prépare l'installateur Windows : onglet **Actions** → dernière exécution réussie → **Artifacts** en bas de page → `Skydrop-Windows`. Pour obtenir aussi la version Mac : **Actions** → **Compiler** → **Run workflow**.
+À chaque envoi de code, GitHub prépare l'installateur Windows : onglet **Actions** → dernière exécution réussie → **Artifacts** en bas de page → `SkyDrop-Windows`. Pour obtenir aussi la version Mac : **Actions** → **Compiler** → **Run workflow**.
 
 L'app n'est pas signée par un certificat payant. Au premier lancement d'une version téléchargée :
 
@@ -26,7 +26,7 @@ npm install
 npm run app:build -- --bundles app
 ```
 
-L'app est dans `target/release/bundle/macos/Skydrop.app`. Glisse-la dans Applications.
+L'app est dans `target/release/bundle/macos/SkyDrop.app`. Glisse-la dans Applications.
 
 ## Compiler sur le PC Windows
 
@@ -46,15 +46,15 @@ npm run app:build
 
 L'installateur est dans `target\release\bundle\nsis\`. Passe par lui plutôt que par l'exécutable seul : Windows n'affiche correctement les notifications que d'une app installée.
 
-## Autoriser Skydrop
+## Autoriser SkyDrop
 
-Skydrop écoute sur le port **TCP 47820** et se fait connaître par mDNS (**UDP 5353**).
+SkyDrop écoute sur le port **TCP 47820** et se fait connaître par mDNS (**UDP 5353**).
 
 ### Mac
 
-- « Skydrop souhaite rechercher des appareils sur le réseau local » → **Autoriser**. Pour revenir dessus : Réglages Système → Confidentialité et sécurité → Réseau local.
+- « SkyDrop souhaite rechercher des appareils sur le réseau local » → **Autoriser**. Pour revenir dessus : Réglages Système → Confidentialité et sécurité → Réseau local.
 - « Accéder au dossier Téléchargements » → **Autoriser**.
-- Si le coupe-feu est activé : Réglages Système → Réseau → Coupe-feu → Options → ajoute Skydrop avec « Autoriser les connexions entrantes ».
+- Si le coupe-feu est activé : Réglages Système → Réseau → Coupe-feu → Options → ajoute SkyDrop avec « Autoriser les connexions entrantes ».
 
 Après une nouvelle compilation, macOS peut reposer ces questions.
 
@@ -62,21 +62,21 @@ Après une nouvelle compilation, macOS peut reposer ces questions.
 
 - Au premier lancement, coche **Réseaux privés** puis « Autoriser l'accès ».
 - Vérifie que ta connexion est bien **privée** : Paramètres → Réseau et Internet → ta connexion → Type de profil réseau → Réseau privé.
-- Si la fenêtre n'est pas apparue ou a été refusée : Sécurité Windows → Pare-feu et protection du réseau → Autoriser une application via le pare-feu → Skydrop → Privé.
+- Si la fenêtre n'est pas apparue ou a été refusée : Sécurité Windows → Pare-feu et protection du réseau → Autoriser une application via le pare-feu → SkyDrop → Privé.
 
 ## Relier les deux ordinateurs
 
-Ouvre Skydrop des deux côtés, puis tape sur l'un le code affiché par l'autre. S'ils ne se trouvent pas, clique sur « Saisir l'adresse IP » : elle est affichée sous le code de l'autre ordinateur. Un VPN actif ou un Wi-Fi « invité » empêche souvent la détection.
+Ouvre SkyDrop des deux côtés, puis tape sur l'un le code affiché par l'autre. S'ils ne se trouvent pas, clique sur « Saisir l'adresse IP » : elle est affichée sous le code de l'autre ordinateur. Un VPN actif ou un Wi-Fi « invité » empêche souvent la détection.
 
-Pour changer d'ordinateur : icône Skydrop → Relier un autre ordinateur → Oublier l'ordinateur actuel.
+Pour changer d'ordinateur : icône SkyDrop → Relier un autre ordinateur → Oublier l'ordinateur actuel.
 
 ## Envoyer un texte
 
-Copie un texte, puis clique sur la petite feuille en bas à droite de Skydrop (ou Cmd+V / Ctrl+V dans la fenêtre). Sur l'autre ordinateur, clique sur la feuille reçue : le texte est copié. Il n'est jamais écrit sur le disque, et un nouveau texte remplace le précédent. Limite : 1 Mo.
+Copie un texte, puis clique sur la petite feuille en bas à droite de SkyDrop (ou Cmd+V / Ctrl+V dans la fenêtre). Sur l'autre ordinateur, clique sur la feuille reçue : le texte est copié. Il n'est affiché nulle part, au cas où ce serait un mot de passe. Il n'est jamais écrit sur le disque, et un nouveau texte remplace le précédent. Limite : 1 Mo.
 
 ## Si la connexion coupe
 
-Le transfert attend et reprend tout seul là où il en était. Si Skydrop a été fermé sur l'ordinateur qui envoie, renvoie le même fichier : il reprend aussi. Le début reçu reste caché, et s'efface au bout de 24 heures ou si tu annules.
+Le transfert attend et reprend tout seul là où il en était. Si SkyDrop a été fermé sur l'ordinateur qui envoie, renvoie le même fichier : il reprend aussi. Le début reçu reste caché, et s'efface au bout de 24 heures ou si tu annules.
 
 ## Ce qui protège les fichiers
 

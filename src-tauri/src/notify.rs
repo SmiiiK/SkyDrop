@@ -37,7 +37,7 @@ mod imp {
     define_class!(
         // SAFETY : NSObject n'impose rien, et la classe n'a pas de Drop.
         #[unsafe(super(NSObject))]
-        #[name = "SkydropNotificationDelegate"]
+        #[name = "SkyDropNotificationDelegate"]
         #[ivars = AppHandle]
         struct Delegate;
 

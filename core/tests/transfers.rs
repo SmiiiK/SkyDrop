@@ -177,7 +177,7 @@ async fn annuler_pendant_l_attente() {
 #[tokio::test(flavor = "multi_thread")]
 async fn renvoyer_apres_avoir_relance_l_expediteur() {
     let (mut a, mut b, c, data) = cut_short(CUT).await;
-    // Skydrop est fermé sur l'expéditeur : la file est perdue, pas le début reçu.
+    // SkyDrop est fermé sur l'expéditeur : la file est perdue, pas le début reçu.
     a.engine.force_route(Some("127.0.0.1:1".parse().unwrap()));
     b.engine.force_route(Some(a.addr().parse().unwrap()));
     let r = b.finished().await;
@@ -213,7 +213,7 @@ async fn texte() {
     let text = "  Bonjour 👋\nune adresse : https://exemple.fr/é\n";
     a.engine.send_text(text).await.unwrap();
     let note = b.engine.note().unwrap();
-    assert!(note.preview.starts_with("Bonjour 👋\nune"));
+    assert_eq!(format!("{note:?}"), format!("Note {{ id: {} }}", note.id), "le contenu reste dans le moteur");
     assert_eq!(b.engine.note_text(note.id).as_deref(), Some(text), "le texte arrive à l'identique");
     loop {
         if let skydrop_core::Event::Note(n) = b.events.recv().await.unwrap() {
@@ -225,7 +225,6 @@ async fn texte() {
     a.engine.send_text(&long).await.unwrap();
     assert_eq!(b.engine.note_text(note.id), None);
     let note = b.engine.note().unwrap();
-    assert_eq!(note.preview.chars().count(), 400);
     assert!(b.engine.note_text(note.id).unwrap() == long);
     b.engine.drop_note(note.id);
     assert!(b.engine.note().is_none());

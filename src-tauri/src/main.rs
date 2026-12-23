@@ -188,7 +188,7 @@ fn forward(app: AppHandle, mut events: Events) {
                         awake = keepawake::Builder::default()
                             .idle(true)
                             .reason("Transfert de fichiers")
-                            .app_name("Skydrop")
+                            .app_name("SkyDrop")
                             .create()
                             .ok();
                     }
@@ -274,7 +274,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| set_visible(app, true)))
-        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).app_name("Skydrop").build());
+        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).app_name("SkyDrop").build());
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_notification::init());
     builder
@@ -298,7 +298,7 @@ fn main() {
             _ => {}
         })
         .build(tauri::generate_context!())
-        .expect("Skydrop n'a pas pu démarrer")
+        .expect("SkyDrop n'a pas pu démarrer")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => set_visible(app, true),

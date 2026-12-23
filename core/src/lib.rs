@@ -1,4 +1,4 @@
-//! Cœur de Skydrop : découverte, liaison, connexion chiffrée et transferts.
+//! Cœur de SkyDrop : découverte, liaison, connexion chiffrée et transferts.
 //! Aucune dépendance à l'interface, pour pouvoir tout tester seul.
 
 mod discovery;

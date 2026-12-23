@@ -121,7 +121,9 @@
 {#if note && card !== "hidden"}
   <div class={["card", card]} style="left:{CARD.x}px;top:{CARD.y}px;width:{CARD.w}px;height:{CARD.h}px">
     <button class="text" onclick={copy} aria-label="Copier le texte reçu">
-      <span class="preview">{note.preview}</span>
+      <span class="title">Texte reçu</span>
+      <!-- Toujours les mêmes traits : le vrai texte peut être un mot de passe. -->
+      <svg class="hidden-text" viewBox="0 0 216 48" aria-hidden="true"><path d="M3 6H205M3 24H180M3 42H112" /></svg>
       <span class="action">
         {#if card === "open"}
           <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="6.500" width="9.500" height="11" rx="2.500" /><path d="M13 3.500H6A2.500 2.500 0 0 0 3.500 6V13.500" /></svg>
@@ -257,17 +259,17 @@
     animation: appear 0.25s both;
   }
 
-  .preview {
-    padding-right: 14px;
-    font-size: 14px;
-    line-height: 21px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    display: -webkit-box;
-    line-clamp: 4;
-    -webkit-line-clamp: 4;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .title {
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .hidden-text {
+    width: 100%;
+    height: 48px;
+    stroke: var(--paper-ink);
+    stroke-width: 5;
+    opacity: 0.28;
   }
 
   .action {

@@ -1,4 +1,4 @@
-//! Deux Skydrop complets sur cette machine, et un réseau qu'on peut abîmer.
+//! Deux SkyDrop complets sur cette machine, et un réseau qu'on peut abîmer.
 #![allow(dead_code)]
 
 use skydrop_core::{Config, Engine, Event, Phase, Transfer};

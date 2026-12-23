@@ -7,6 +7,21 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
+/// L'icône dessinée à la taille exacte de l'écran : agrandie ou réduite par
+/// Windows, elle serait floue.
+#[cfg(not(target_os = "macos"))]
+fn windows_icon(app: &tauri::App) -> &'static [u8] {
+    let scale = app.primary_monitor().ok().flatten().map_or(1.0, |m| m.scale_factor());
+    match (16.0 * scale).round() as u32 {
+        0..=16 => include_bytes!("../icons/tray-win-16.png"),
+        17..=20 => include_bytes!("../icons/tray-win-20.png"),
+        21..=24 => include_bytes!("../icons/tray-win-24.png"),
+        25..=32 => include_bytes!("../icons/tray-win-32.png"),
+        33..=40 => include_bytes!("../icons/tray-win-40.png"),
+        _ => include_bytes!("../icons/tray-win-48.png"),
+    }
+}
+
 pub fn build(app: &tauri::App) -> tauri::Result<()> {
     let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
@@ -14,22 +29,22 @@ pub fn build(app: &tauri::App) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &item("open", "Ouvrir Skydrop")?,
+            &item("open", "Ouvrir SkyDrop")?,
             &PredefinedMenuItem::separator(app)?,
             &start,
             // Dans un sous-menu : un clic par erreur ne doit pas rompre la liaison.
             &Submenu::with_items(app, "Relier un autre ordinateur", true, &[&item("forget", "Oublier l'ordinateur actuel")?])?,
             &PredefinedMenuItem::separator(app)?,
-            &item("quit", "Quitter Skydrop")?,
+            &item("quit", "Quitter SkyDrop")?,
         ],
     )?;
     let tray = TrayIconBuilder::<Wry>::with_id("tray");
     #[cfg(target_os = "macos")]
     let tray = tray.icon_templated(Image::from_bytes(include_bytes!("../icons/tray-mac.png"))?);
     #[cfg(not(target_os = "macos"))]
-    let tray = tray.icon(Image::from_bytes(include_bytes!("../icons/tray-win.png"))?);
+    let tray = tray.icon(Image::from_bytes(windows_icon(app))?);
     tray
-        .tooltip("Skydrop")
+        .tooltip("SkyDrop")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {

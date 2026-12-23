@@ -1,4 +1,4 @@
-# Teste et compile Skydrop sur un vrai Mac et un vrai Windows.
+# Teste et compile SkyDrop sur un vrai Mac et un vrai Windows.
 # Les installateurs se téléchargent en bas de la page de chaque exécution.
 name: Compiler
 on:
@@ -36,7 +36,7 @@ jobs:
       - run: npx tauri build --bundles ${{ matrix.os == 'macos-latest' && 'dmg' || 'nsis' }}
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.os == 'macos-latest' && 'Skydrop-Mac' || 'Skydrop-Windows' }}
+          name: ${{ matrix.os == 'macos-latest' && 'SkyDrop-Mac' || 'SkyDrop-Windows' }}
           path: |
             target/release/bundle/dmg/*.dmg
             target/release/bundle/nsis/*.exe
