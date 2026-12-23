@@ -34,16 +34,18 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: ${{ matrix.os }}-${{ matrix.job }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ matrix.os }}-${{ matrix.job }}-
-            ${{ matrix.os }}-
+          key: v2-${{ matrix.os }}-${{ matrix.job }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: v2-${{ matrix.os }}-${{ matrix.job }}-
       - if: matrix.job == 'tests'
         run: cargo test --release -p skydrop-core
       - if: matrix.job == 'tests'
         run: cargo test --release -p skydrop-core --test big -- --ignored --nocapture
       - if: matrix.job == 'installeur'
         run: npm ci
+      # Sinon un ancien installateur, gardé en réserve, serait livré avec le neuf.
+      - if: matrix.job == 'installeur'
+        run: rm -rf target/release/bundle
+        shell: bash
       - if: matrix.job == 'installeur'
         run: npm run check
       - if: matrix.job == 'installeur'

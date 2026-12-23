@@ -8,9 +8,9 @@ members = ["core", "src-tauri"]
 version = "0.0.0"
 edition = "2024"
 
+# Sans optimisation à l'édition des liens (lto) : elle triplait le temps de
+# compilation, pour un débit déjà dix fois supérieur à celui du réseau.
 [profile.release]
-lto = "thin"
-codegen-units = 1
 strip = true
 
 # Hachage et chiffrement restent rapides même en développement.
