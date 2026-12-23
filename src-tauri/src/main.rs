@@ -1,0 +1,266 @@
+// Pas de console noire derrière l'app sous Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod notify;
+mod tray;
+
+use skydrop_core::{Config, DEFAULT_PORT, Direction, Engine, Event, Events, Phase, Snapshot, Transfer};
+use std::collections::{BTreeMap, HashMap};
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, State, WebviewWindow, WindowEvent};
+
+/// Argument ajouté au démarrage automatique : l'app se lance sans fenêtre.
+const HIDDEN: &str = "--hidden";
+
+struct App {
+    engine: Engine,
+    downloads: PathBuf,
+    /// Transferts non terminés, dans leur dernier état.
+    live: Mutex<BTreeMap<u64, Transfer>>,
+    /// Où sont les fichiers reçus depuis le lancement, pour les montrer au clic.
+    received: Mutex<HashMap<u64, Vec<PathBuf>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// ---- Commandes appelées par l'interface -------------------------------------
+
+#[tauri::command]
+fn snapshot(app: State<App>) -> Snapshot {
+    app.engine.snapshot()
+}
+
+#[tauri::command]
+fn transfers(app: State<App>) -> Vec<Transfer> {
+    lock(&app.live).values().cloned().collect()
+}
+
+#[tauri::command]
+async fn pair(app: State<'_, App>, target: String, code: String) -> Result<(), String> {
+    app.engine.pair(&target, &code).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn new_code(app: State<App>) {
+    app.engine.show_code(true);
+}
+
+#[tauri::command]
+fn forget(app: State<App>) {
+    app.engine.forget();
+    app.engine.show_code(true);
+}
+
+#[tauri::command]
+fn set_address(app: State<App>, address: String) -> Result<(), String> {
+    app.engine.set_address(&address).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cancel(app: State<App>, id: u64) {
+    app.engine.cancel(id);
+}
+
+#[tauri::command]
+async fn reveal(app: AppHandle, id: u64) {
+    show_received(&app, id);
+}
+
+/// Ouvre Téléchargements avec les fichiers reçus sélectionnés.
+fn show_received(app: &AppHandle, id: u64) {
+    let state = app.state::<App>();
+    let mut paths = lock(&state.received).get(&id).cloned().unwrap_or_default();
+    paths.retain(|p| p.exists());
+    // Déplacé ou supprimé depuis : on ouvre au moins le dossier.
+    let _ = if paths.is_empty() {
+        tauri_plugin_opener::open_path(&state.downloads, None::<&str>)
+    } else {
+        tauri_plugin_opener::reveal_items_in_dir(&paths)
+    };
+}
+
+// ---- Fenêtre -----------------------------------------------------------------
+
+fn window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+fn is_visible(app: &AppHandle) -> bool {
+    window(app).is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+fn set_visible(app: &AppHandle, visible: bool) {
+    let Some(w) = window(app) else { return };
+    // L'icône du Dock n'est là que tant que la fenêtre l'est.
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(if visible {
+        tauri::ActivationPolicy::Regular
+    } else {
+        tauri::ActivationPolicy::Accessory
+    });
+    if visible {
+        let was = is_visible(app);
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        if !was {
+            app.state::<App>().engine.show_code(true);
+            for t in lock(&app.state::<App>().live).values() {
+                let _ = app.emit("transfer", t);
+            }
+        }
+    } else {
+        let _ = w.hide();
+        app.state::<App>().engine.show_code(false);
+    }
+}
+
+// ---- Événements du moteur ----------------------------------------------------
+
+/// Sur son propre fil : sous Windows, empêcher la veille est lié au fil appelant.
+fn forward(app: AppHandle, mut events: Events) {
+    let mut awake = None;
+    while let Some(event) = events.blocking_recv() {
+        let state = app.state::<App>();
+        match event {
+            Event::State => {
+                let _ = app.emit("state", state.engine.snapshot());
+            }
+            Event::Transfer(t) => {
+                let over = matches!(t.phase, Phase::Done | Phase::Failed);
+                let known = {
+                    let mut live = lock(&state.live);
+                    let known = live.contains_key(&t.id);
+                    if over {
+                        live.remove(&t.id);
+                    } else {
+                        live.insert(t.id, t.clone());
+                    }
+                    if live.is_empty() {
+                        awake = None;
+                    } else if awake.is_none() {
+                        awake = keepawake::Builder::default()
+                            .idle(true)
+                            .reason("Transfert de fichiers")
+                            .app_name("Skydrop")
+                            .create()
+                            .ok();
+                    }
+                    known
+                };
+                if t.phase == Phase::Done && t.direction == Direction::Receive {
+                    lock(&state.received).insert(t.id, t.paths.clone());
+                }
+                // Fenêtre cachée : inutile de réveiller l'interface dix fois par seconde.
+                if over || !known || is_visible(&app) {
+                    let _ = app.emit("transfer", &t);
+                }
+                if over {
+                    announce(&app, &t);
+                }
+            }
+        }
+    }
+}
+
+fn announce(app: &AppHandle, t: &Transfer) {
+    let watching = window(app).is_some_and(|w| w.is_focused().unwrap_or(false));
+    let peer = app.state::<App>().engine.snapshot().peer.map(|p| p.name).unwrap_or_default();
+    let (title, body) = match (t.phase, t.direction) {
+        (Phase::Done, Direction::Receive) => {
+            (format!("Reçu de {peer}"), format!("{}\nClique pour l'afficher.", t.label))
+        }
+        // Le reste n'est signalé que si la fenêtre ne le montre pas déjà.
+        _ if watching => return,
+        (Phase::Done, _) => (format!("Bien arrivé sur {peer}"), t.label.clone()),
+        _ if t.cancelled && t.direction == Direction::Send => return,
+        _ => (t.label.clone(), t.error.clone().unwrap_or_default()),
+    };
+    notify::show(app, t.id, &title, &body);
+}
+
+/// Clic sur une notification.
+fn notification_clicked(app: &AppHandle, id: u64) {
+    let received = lock(&app.state::<App>().received).contains_key(&id);
+    if received {
+        show_received(app, id);
+    } else {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || set_visible(&handle, true));
+    }
+}
+
+// ---- Démarrage ---------------------------------------------------------------
+
+fn computer_name() -> String {
+    #[cfg(target_os = "macos")]
+    let name = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok());
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").ok();
+    name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Ordinateur".into())
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let downloads = app.path().download_dir()?;
+    let config = Config {
+        data_dir: app.path().app_local_data_dir()?,
+        downloads: downloads.clone(),
+        name: computer_name(),
+        bind: Ipv4Addr::UNSPECIFIED,
+        port: DEFAULT_PORT,
+        discovery: true,
+        stall: Duration::from_secs(15),
+    };
+    let (engine, events) = tauri::async_runtime::block_on(Engine::start(config))?;
+    app.manage(App { engine, downloads, live: Default::default(), received: Default::default() });
+    let handle = app.handle().clone();
+    std::thread::Builder::new().name("événements".into()).spawn(move || forward(handle, events))?;
+    tray::build(app)?;
+    notify::init(app.handle());
+    set_visible(app.handle(), !std::env::args().any(|a| a == HIDDEN));
+    Ok(())
+}
+
+fn main() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| set_visible(app, true)))
+        .plugin(tauri_plugin_autostart::Builder::new().arg(HIDDEN).app_name("Skydrop").build());
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    builder
+        .invoke_handler(tauri::generate_handler![
+            snapshot, transfers, pair, new_code, forget, set_address, cancel, reveal
+        ])
+        .setup(setup)
+        .on_window_event(|w, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                set_visible(w.app_handle(), false);
+            }
+            // Traité ici et non dans la page : elle ne peut pas choisir un fichier à envoyer.
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                let engine = &w.state::<App>().engine;
+                if engine.snapshot().peer.is_some() {
+                    engine.send(paths.clone());
+                }
+            }
+            _ => {}
+        })
+        .build(tauri::generate_context!())
+        .expect("Skydrop n'a pas pu démarrer")
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => set_visible(app, true),
+            RunEvent::Exit => app.state::<App>().engine.stop(),
+            _ => {}
+        });
+}

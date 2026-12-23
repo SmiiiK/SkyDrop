@@ -1,0 +1,53 @@
+use serde::{Deserialize, Serialize};
+
+/// Toutes les erreurs, avec un message prêt à afficher. Elles voyagent aussi
+/// sur le réseau, pour que chaque côté explique ce qui s'est passé.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+pub enum Error {
+    #[error("Envoi annulé.")]
+    Cancelled,
+    #[error("Transfert annulé depuis l'autre ordinateur.")]
+    PeerCancelled,
+    #[error("Connexion perdue. Rien d'incomplet n'a été gardé.")]
+    Disconnected,
+    #[error("Connexion perdue juste à la fin. Vérifie sur l'autre ordinateur si le fichier est arrivé.")]
+    DisconnectedAtEnd,
+    #[error("L'autre ordinateur est introuvable sur le réseau.")]
+    Offline,
+    #[error("L'autre ordinateur ne reconnaît plus cette liaison. Il faut les relier à nouveau.")]
+    NotPaired,
+    #[error("Pas assez d'espace sur le disque qui reçoit.")]
+    DiskFull,
+    #[error("Un fichier est arrivé abîmé. Rien n'a été gardé.")]
+    Corrupt,
+    #[error("« {0} » a changé pendant l'envoi. Réessaie.")]
+    SourceChanged(String),
+    #[error("Impossible de lire « {0} ».")]
+    SourceRead(String),
+    #[error("Impossible d'écrire le fichier reçu ({0}).")]
+    Write(String),
+    #[error("Nom de fichier refusé : « {0} ».")]
+    BadPath(String),
+    #[error("Rien à envoyer.")]
+    Nothing,
+    #[error("Code incorrect.")]
+    BadCode,
+    #[error("Aucun code actif sur l'autre ordinateur. Ouvre Skydrop là-bas et affiche un nouveau code.")]
+    NoCode,
+    #[error("Adresse invalide. Exemple : 192.168.1.20")]
+    BadAddress,
+    #[error("Les deux ordinateurs ne se comprennent pas. Installe la même version de Skydrop des deux côtés.")]
+    Protocol,
+}
+
+impl Error {
+    /// Erreur d'écriture locale, en reconnaissant le disque plein.
+    pub fn write(e: std::io::Error) -> Self {
+        match e.kind() {
+            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => Error::DiskFull,
+            _ => Error::Write(e.to_string()),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;

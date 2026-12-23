@@ -1,0 +1,47 @@
+//! Un second « ordinateur » dans le terminal, pour essayer l'app tout seul.
+//!
+//!   cargo run --release --example peer -- <dossier> <adresse> [code]
+//!
+//! Ensuite, chaque ligne tapée est un chemin à envoyer ; « stop » annule.
+
+use skydrop_core::{Config, Engine, Event, Phase};
+use std::io::BufRead;
+use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dir = PathBuf::from(args.first().expect("dossier"));
+    let (engine, mut events) = Engine::start(Config {
+        data_dir: dir.join("data"),
+        downloads: dir.join("Downloads"),
+        name: "PC de test".into(),
+        bind: Ipv4Addr::UNSPECIFIED,
+        port: 0,
+        discovery: true,
+        stall: Duration::from_secs(15),
+    })
+    .await
+    .expect("démarrage");
+    if let [_, address, code] = &args[..] {
+        println!("liaison : {:?}", engine.pair(address, code).await);
+    }
+    let e = engine.clone();
+    std::thread::spawn(move || {
+        let mut last = 0;
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            match line.as_str() {
+                "stop" => e.cancel(last),
+                "état" => println!("{:?}", e.snapshot()),
+                path => last = e.send(vec![path.into()]).unwrap_or(0),
+            }
+        }
+    });
+    while let Some(event) = events.recv().await {
+        if let Event::Transfer(t) = event
+            && !matches!(t.phase, Phase::Active)
+        {
+            println!("{:?} {:?} {} {:.0} Mo/s {:?}", t.direction, t.phase, t.label, t.speed / 1e6, t.error);
+        }
+    }
+}

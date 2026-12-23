@@ -1,0 +1,41 @@
+# Teste et compile Skydrop sur un vrai Mac et un vrai Windows.
+# Les installateurs se téléchargent en bas de la page de chaque exécution.
+name: Compiler
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, nom: Skydrop-Mac, bundles: dmg, fichiers: "target/release/bundle/dmg/*.dmg" }
+          - { os: windows-latest, nom: Skydrop-Windows, bundles: nsis, fichiers: "target/release/bundle/nsis/*.exe" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: lts/*, cache: npm }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+      - run: npm ci
+      - run: npm run check
+      - run: cargo test --release -p skydrop-core
+      - run: cargo test --release -p skydrop-core --test big -- --ignored --nocapture
+      - run: npx tauri build --bundles ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.nom }}
+          path: ${{ matrix.fichiers }}
+          if-no-files-found: error
