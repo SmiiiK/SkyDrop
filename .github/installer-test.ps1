@@ -12,8 +12,14 @@ function Install { $p = Start-Process $setup '/S' -PassThru; Check ($p.WaitForEx
 function Remove-App { Start-Process "$dir\uninstall.exe" '/S' -Wait; Check (Until { -not (Test-Path $exe) }) 'SkyDrop est retiré' }
 
 '--- Un ancien refus, puis une installation'
-New-NetFirewallRule -DisplayName skydrop -Direction Inbound -Action Block -Program $exe | Out-Null
+# Annuler le message de Windows crée deux blocages du même nom. Une autre app
+# peut porter ce nom aussi : on n'y touche pas.
+foreach ($p in 'TCP', 'UDP') { New-NetFirewallRule -DisplayName skydrop -Direction Inbound -Action Block -Protocol $p -Program $exe | Out-Null }
+$other = New-NetFirewallRule -DisplayName skydrop -Direction Inbound -Action Block -Program C:\autre\skydrop.exe
 Install
+Check (@(Get-NetFirewallRule -DisplayName skydrop).Name -eq $other.Name) "la règle d'une autre app est intacte"
+$other | Remove-NetFirewallRule
+Check ((Get-Item $exe).VersionInfo.FileDescription -eq 'SkyDrop') 'le programme se présente comme SkyDrop'
 $r = Rule; Check ($r.Count -eq 1) 'une autorisation'
 Check ((For-Exe).Count -eq 1) "l'ancien refus est effacé"
 Check ("$($r[0].Action) $($r[0].Direction) $($r[0].Profile) $($r[0].Enabled)" -eq 'Allow Inbound Any True') 'entrée autorisée, tous les profils'
@@ -43,21 +49,24 @@ $found = Get-ChildItem C:\Users\essai*\AppData\Local\SkyDrop\skydrop.exe -Force 
 "code de sortie $($p.ExitCode), trouvé : $found"
 Check ($found) 'installé quand même'
 
-'--- À la main, en anglais puis en français'
+'--- À la main, en acceptant puis en refusant'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 function Shot($n) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [System.Drawing.Bitmap]::new($b.Width, $b.Height); [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$PWD\screens\$n.png") }
 $shell = New-Object -ComObject WScript.Shell
-foreach ($lang in 1033, 1036) {
-  New-Item -Force HKCU:\Software\skydrop\SkyDrop | Out-Null
-  Set-ItemProperty HKCU:\Software\skydrop\SkyDrop 'Installer Language' "$lang"
+foreach ($answer in 'ok', 'annuler') {
   $p = Start-Process $setup -PassThru; Start-Sleep 3
   # Entrée passe chaque page, jusqu'à la question du pare-feu.
-  for ($i = 0; $i -lt 8 -and -not (Test-Path $exe); $i++) { Shot "$lang-$i"; $shell.AppActivate($p.Id) | Out-Null; $shell.SendKeys('{ENTER}'); Start-Sleep 2 }
-  Start-Sleep 4; Shot "$lang-question"
+  for ($i = 0; $i -lt 8 -and -not (Test-Path $exe); $i++) { $shell.AppActivate($p.Id) | Out-Null; $shell.SendKeys('{ENTER}'); Start-Sleep 2 }
+  Start-Sleep 4; Shot "$answer-question"
   Check ((Rule).Count -eq 0) "rien n'est autorisé avant la réponse"
-  $shell.AppActivate($p.Id) | Out-Null; $shell.SendKeys('{ENTER}')
-  Check (Until { (Rule).Count -eq 1 }) "autorisé après OK ($lang)"
-  Start-Sleep 2; Shot "$lang-fin"
+  $shell.AppActivate($p.Id) | Out-Null
+  if ($answer -eq 'ok') {
+    $shell.SendKeys('{ENTER}'); Check (Until { (Rule).Count -eq 1 }) 'autorisé après OK'
+  } else {
+    $shell.SendKeys('{ESC}'); Start-Sleep 5; Check ((For-Exe).Count -eq 0) 'rien après Annuler, ni autorisé ni bloqué'
+    Check (Test-Path $exe) 'installé quand même'
+  }
+  Start-Sleep 2; Shot "$answer-fin"
   Stop-Process -Id $p.Id -Force; Start-Sleep 1; Remove-App; Check (Until { (Rule).Count -eq 0 }) 'retiré'
 }
 if ($script:bad) { throw "$script:bad échec(s)" }

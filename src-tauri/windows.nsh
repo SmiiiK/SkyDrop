@@ -1,4 +1,4 @@
-; Pare-feu : une regle par emplacement, car un PC peut avoir plusieurs comptes.
+; Pare-feu : le meme nom que dans firewall.rs.
 !define FW_RULE 'name="SkyDrop - $INSTDIR"'
 
 ; Autorise SkyDrop aupres des appareils du meme reseau, jamais d'Internet.
@@ -28,8 +28,8 @@
       StrCpy $2 0
     ${EndIf}
     ${If} $2 = 1
-      ; D'abord effacer un ancien refus : un blocage l'emporte sur une autorisation.
-      ExecShellWait "runas" "$SYSDIR\cmd.exe" '/d /s /c ""$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\${MAINBINARYNAME}.exe" & "$SYSDIR\netsh.exe" advfirewall firewall add rule ${FW_RULE} dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" profile=any remoteip=localsubnet"' SW_HIDE
+      ; SkyDrop s'autorise lui-meme (firewall.rs) : Windows affiche son nom.
+      ExecShellWait "runas" "$INSTDIR\${MAINBINARYNAME}.exe" "--allow-network"
       ClearErrors
     ${EndIf}
   ${EndIf}
@@ -50,7 +50,8 @@
   !insertmacro SKYDROP_FIREWALL
 !macroend
 
-!macro NSIS_HOOK_POSTUNINSTALL
+; Avant d'effacer SkyDrop, qui retire lui-meme son autorisation.
+!macro NSIS_HOOK_PREUNINSTALL
   ; Lance par une mise a jour, le desinstalleur tourne depuis le dossier de
   ; SkyDrop : l'autorisation reste, pour ne pas la redemander.
   ${If} $EXEDIR != $INSTDIR
@@ -64,7 +65,7 @@
       StrCpy $0 1
     ${EndIf}
     ${If} $0 = 0
-      ExecShellWait "runas" "$SYSDIR\netsh.exe" 'advfirewall firewall delete rule ${FW_RULE}' SW_HIDE
+      ExecShellWait "runas" "$INSTDIR\${MAINBINARYNAME}.exe" "--forget-network"
       ClearErrors
     ${EndIf}
   ${EndIf}

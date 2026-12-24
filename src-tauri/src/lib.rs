@@ -6,6 +6,8 @@
 mod android;
 #[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(windows)]
+pub mod firewall;
 #[cfg(not(target_os = "android"))]
 mod notify;
 #[cfg(not(target_os = "android"))]
