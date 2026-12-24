@@ -21,7 +21,40 @@ fn send_dropped(app: State<App>, dropped: State<Dropped>) -> Result<(), String> 
     app.engine.send(None, paths).map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Ouvre Téléchargements par son raccourci, comme un clic à gauche dans
+/// l'Explorateur : la barre d'adresse n'affiche pas « C: › Utilisateurs › … ».
+#[cfg(windows)]
+fn open_downloads(downloads: &std::path::Path, paths: &[PathBuf]) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::CoInitialize;
+    use windows::Win32::UI::Shell::*;
+    use windows::core::HSTRING;
+    // SAFETY: chaque liste rendue par Windows est vérifiée, puis libérée une seule fois.
+    unsafe {
+        let _ = CoInitialize(None);
+        let mut files = Vec::new();
+        for name in paths.iter().filter_map(|p| p.file_name()) {
+            files.push(ILCreateFromPathW(&HSTRING::from(downloads.join(name).as_path())));
+        }
+        files.retain(|f| !f.is_null());
+        if files.is_empty() {
+            // Sans rien à sélectionner, l'autre appel montrerait le dossier parent.
+            std::process::Command::new("explorer.exe").arg("shell:Downloads").spawn()?;
+            return Ok(());
+        }
+        let folder = SHGetKnownFolderIDList(&FOLDERID_Downloads, 0, None)?;
+        let names: Vec<_> = files.iter().map(|f| ILFindLastID(*f).cast_const()).collect();
+        let opened = SHOpenFolderAndSelectItems(folder, Some(&names), 0);
+        files.push(folder);
+        files.into_iter().for_each(|f| ILFree(Some(f)));
+        opened
+    }
+}
+
 pub fn reveal(app: &AppHandle, paths: &[PathBuf]) {
+    #[cfg(windows)]
+    if app.path().download_dir().is_ok_and(|d| open_downloads(&d, paths).is_ok()) {
+        return;
+    }
     if !paths.is_empty() {
         let _ = tauri_plugin_opener::reveal_items_in_dir(paths);
     } else if let Ok(downloads) = app.path().download_dir() {
