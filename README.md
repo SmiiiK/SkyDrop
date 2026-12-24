@@ -1,41 +1,90 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" width="112" alt="">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/hero-dark.webp">
+<img src="docs/hero-light.webp" width="100%" alt="SkyDrop: a file dropped on a Mac flies to an Android phone in a small plane and lands by parachute">
+</picture>
 
-# SkyDrop
+# SkyDrop: send files between Mac, Windows, Android and iPhone
 
-**Send files from one device to another, straight over your Wi-Fi.**<br>
-An app for Mac, Windows and Android. A web page for everything else.<br>
-No account, no cloud, no cable.
+**Like AirDrop, but for all your devices.** Drop a file on one, it lands on the other.<br>
+Straight over your Wi-Fi, free, with no account, no cloud and no cable.
 
-<img src="docs/computer.png" width="860" alt="SkyDrop on a computer: the device list, a transfer in progress and a parcel received at night">
+<a href="../../releases/latest"><img src="docs/button-windows.svg" height="52" alt="Download for Windows"></a>
+<a href="../../releases/latest"><img src="docs/button-mac.svg" height="52" alt="Download for Mac"></a>
+<a href="../../releases/latest"><img src="docs/button-android.svg" height="52" alt="Download for Android"></a>
+<a href="#use-a-browser"><img src="docs/button-browser.svg" height="52" alt="Use it on iPhone or in any browser"></a>
 
 </div>
 
-## At a glance
+## What is SkyDrop?
 
-- **Fast**: files go directly from one device to the other, at the speed of your network.
-- **Simple**: drop a file on the window, or pick it on Android. It leaves right away and lands in Downloads.
-- **Link once**: a 6-digit code the first time, then nothing more to do.
-- **Works without installing**: on an iPhone, or a computer that isn't yours, a browser is enough.
-- **Dropouts are fine**: the transfer waits, then picks up where it left off.
-- **Text too**: copy a link or some text, and it reaches the other device without ever being displayed.
-- **Private**: everything is encrypted and nothing leaves your network.
+SkyDrop is a small app that moves photos, videos, files and text from one device to another when they are on the same Wi-Fi. Install it on a Mac, a Windows PC or an Android phone, type a 6-digit code once, and that's it: your devices recognise each other from then on.
 
-SkyDrop speaks English and French, and follows your system's language.
+No iPhone app is needed: an iPhone, or a computer that isn't yours, simply opens a page in its browser.
 
 <div align="center">
-<img src="docs/sending.gif" width="300" alt="Animation: the plane picks up the parcel and flies away">
+<img src="docs/devices.png" width="100%" alt="SkyDrop on a Mac, an Android tablet, an Android phone and an iPhone">
 </div>
+
+## What it does
+
+<table>
+<tr>
+<td width="46%"><img src="docs/open.webp" width="100%" alt="Animation: a parcel lands by parachute, a click opens it and three files come out"></td>
+<td>
+
+### Open your parcel
+
+Files land in **Downloads**, already checked. Click the parcel and there they are.
+
+- One file, a hundred, or a whole folder from a computer
+- Big videos welcome: tested with a 4.5 GB file
+- Nothing is ever overwritten
+
+</td>
+</tr>
+<tr>
+<td>
+
+### Text flies too
+
+Copy a link, an address or a message, then click the sheet of paper. It folds into a **paper plane** and reaches the other device, ready to paste.
+
+- The text is never displayed or saved
+- Handy for a long link or a Wi-Fi password
+
+</td>
+<td width="54%"><img src="docs/text.webp" width="100%" alt="Animation: a sheet of paper folds into a plane on a Mac, flies away and unfolds on a phone, ready to copy"></td>
+</tr>
+<tr>
+<td width="46%"><img src="docs/resume.webp" width="100%" alt="Animation: the connection drops during a transfer, then the plane picks up where it left off"></td>
+<td>
+
+### Wi-Fi dropped? No problem
+
+The plane waits, then **picks up where it left off**. You don't start again from zero.
+
+- Full speed of your network
+- Time left shown on big files
+
+</td>
+</tr>
+</table>
+
+- **Fast**: files go directly from one device to the other, without going through the internet.
+- **Private**: everything is encrypted, and nothing leaves your network. [How it works](#security)
+- **Link once**: a 6-digit code the first time, then nothing more to do. Up to 4 devices.
+- **Simple**: one window, no settings, day and night. In English and French.
 
 ## Install
 
-Everything is on the **[download page](../../releases/latest)**.
+Get the file for your device on the **[download page](../../releases/latest)**.
 
-| | Device | How to install |
+| | Works on | How to install |
 | --- | --- | --- |
-| **Windows** | Windows 10 or 11 | Open the installer (`…-setup.exe`) |
-| **Mac** | Apple silicon, macOS 12 or later | Drag SkyDrop into Applications |
+| **Windows** | Windows 10 or 11 | Open the `.exe` file |
+| **Mac** | Apple silicon, macOS 12 or later | Open the `.dmg`, drag SkyDrop into Applications |
 | **Android** | Phone, tablet or handheld console, Android 8 or later | [Open the `.apk` file](#install-android) |
 | **Browser** | iPhone, iPad, or any computer | Nothing to install, [open a page](#use-a-browser) |
 
@@ -44,10 +93,6 @@ The first time you open the app, your system may ask a question or two. They are
 <a id="install-android"></a>
 
 **On Android**, SkyDrop isn't on the Play Store. Copy the `.apk` to the device and tap it. Android asks you to allow installs from the app you opened it with: accept, then go back and tap **Install**. To update, install the new `.apk` over the old one: your linked devices are kept.
-
-<div align="center">
-<img src="docs/android.png" width="860" alt="SkyDrop on Android: the home screen on a phone, a transfer on a tablet and a parcel received at night">
-</div>
 
 ## Link two apps
 
@@ -92,6 +137,48 @@ On Android, SkyDrop must be open to receive. Once a transfer has started, you ca
 **One transfer at a time.** This is by design: other devices see “Busy”, and their turn comes right after.
 
 **If the connection drops.** The transfer resumes by itself. If the sending app was closed, send the same file again within 24 hours: it continues where it left off.
+
+## Questions
+
+<details>
+<summary><b>How do I send files from Android to Mac, or from Mac to Android?</b></summary>
+
+<br>
+
+Install SkyDrop on both and link them with the code. On Android, tap “+” or use **Share → SkyDrop**. On the Mac, drop the file on the window.
+</details>
+
+<details>
+<summary><b>How do I transfer files between an iPhone and a Windows PC?</b></summary>
+
+<br>
+
+Install SkyDrop on the PC, then [open its page in Safari](#use-a-browser) on the iPhone. Photos and videos go both ways, without iTunes and without a cable.
+</details>
+
+<details>
+<summary><b>Is there an AirDrop for Windows?</b></summary>
+
+<br>
+
+AirDrop itself only works between Apple devices. SkyDrop does the same job between Windows, Mac, Android and iPhone. It is a separate app: it doesn't appear in the AirDrop menu.
+</details>
+
+<details>
+<summary><b>Does it need the internet?</b></summary>
+
+<br>
+
+No. Both devices only need to be on the same Wi-Fi or wired network.
+</details>
+
+<details>
+<summary><b>Is it free? Are there ads?</b></summary>
+
+<br>
+
+It is free, without ads, account or tracking.
+</details>
 
 ## Troubleshooting
 

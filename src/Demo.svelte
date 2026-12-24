@@ -115,8 +115,7 @@
   }
 
   // Pour les captures : tout se commande depuis la console.
-  // svelte-ignore state_referenced_locally
-  if (touch) Object.assign(window, { demo: { snap, run, share: (s: Shared) => (shared = s), text: () => desk?.receive({ id: ++id }) } });
+  Object.assign(window, { demo: { snap, run, items: (n: number) => (items = n), share: (s: Shared) => (shared = s), paste: () => desk?.paste(), text: () => desk?.receive({ id: ++id }) } });
 </script>
 
 {#if touch}
