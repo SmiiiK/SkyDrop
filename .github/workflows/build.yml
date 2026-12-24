@@ -50,6 +50,14 @@ jobs:
         run: npm run check
       - if: matrix.job == 'installer'
         run: npx tauri build --bundles ${{ matrix.os == 'macos-latest' && 'dmg' || 'nsis' }}
+      # Installe, met à jour et désinstalle pour de vrai, pare-feu compris.
+      - if: matrix.job == 'installer' && matrix.os == 'windows-latest'
+        run: .github/installer-test.ps1
+        shell: pwsh
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.job == 'installer' && matrix.os == 'windows-latest'
+        with: { name: installer-screens, path: screens/*.png, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v7
         if: matrix.job == 'installer'
         with:
