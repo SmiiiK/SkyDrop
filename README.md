@@ -30,6 +30,8 @@ SkyDrop speaks English and French, and follows your system's language.
 
 ## Install
 
+Everything is on the **[download page](../../releases/latest)**.
+
 | | Device | How to install |
 | --- | --- | --- |
 | **Windows** | Windows 10 or 11 | Open the installer (`…-setup.exe`) |
@@ -42,6 +44,10 @@ The first time you open the app, your system may ask a question or two. They are
 <a id="install-android"></a>
 
 **On Android**, SkyDrop isn't on the Play Store. Copy the `.apk` to the device and tap it. Android asks you to allow installs from the app you opened it with: accept, then go back and tap **Install**. To update, install the new `.apk` over the old one: your linked devices are kept.
+
+<div align="center">
+<img src="docs/android.png" width="860" alt="SkyDrop on Android: the home screen on a phone, a transfer on a tablet and a parcel received at night">
+</div>
 
 ## Link two apps
 
@@ -57,7 +63,7 @@ That's it. From then on, they find each other every time.
 For an iPhone, or a computer where you'd rather not install anything. The page is served by a device that has the app: a Mac, a PC or an Android phone.
 
 <div align="center">
-<img src="docs/phone.png" width="860" alt="The SkyDrop page on an iPhone: the code, the home screen, a transfer and a received parcel">
+<img src="docs/browser.png" width="860" alt="The SkyDrop page in a browser: the code and the home screen on an iPhone, a transfer on a computer">
 </div>
 
 1. Connect to the same network as the device that has the app.

@@ -23,7 +23,7 @@
     name: "MacBook Pro",
     addresses: ["192.168.1.14"],
     web: ["192.168.1.14:47821"],
-    devices: [device("a", en ? "Office PC" : "PC du bureau", false, true), device("b", "iPhone", true, true), device("c", en ? "Living room PC" : "PC du salon", false, false)],
+    devices: [device("a", en ? "Office PC" : "PC du bureau", false, true), device("b", en ? "Android tablet" : "Tablette Android", false, true), device("c", "iPhone", true, false)],
     selected: "a",
     full: false,
     busy: null,
