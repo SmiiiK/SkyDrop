@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $setup = (Get-Item target/release/bundle/nsis/*.exe).FullName
 $dir = "$env:LOCALAPPDATA\SkyDrop"; $exe = "$dir\skydrop.exe"; $name = "SkyDrop - $dir"
 New-Item -ItemType Directory -Force screens | Out-Null
-function Check($ok, $what) { if (-not $ok) { throw "ÉCHEC : $what" }; "ok : $what" }
+$script:bad = 0
+function Check($ok, $what) { if ($ok) { "ok : $what" } else { $script:bad++; "ÉCHEC : $what" } }
 function Rule { @(Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue) }
 function For-Exe { @(Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule) }
 function Until($test, $seconds = 40) { for ($i = 0; $i -lt $seconds * 4; $i++) { if (& $test) { return $true }; Start-Sleep -Milliseconds 250 }; $false }
@@ -36,9 +37,11 @@ New-LocalUser essai -Password (ConvertTo-SecureString $word -AsPlainText -Force)
 Add-LocalGroupMember -SID S-1-5-32-545 -Member essai -ErrorAction SilentlyContinue
 $cred = [pscredential]::new('essai', (ConvertTo-SecureString $word -AsPlainText -Force))
 New-Item -ItemType Directory -Force C:\essai | Out-Null; Copy-Item $setup C:\essai\setup.exe
-$p = Start-Process C:\essai\setup.exe '/S' -Credential $cred -LoadUserProfile -WorkingDirectory C:\essai -PassThru
+$p = Start-Process C:\essai\setup.exe '/S' -Credential $cred -LoadUserProfile -UseNewEnvironment -WorkingDirectory C:\essai -PassThru
 Check ($p.WaitForExit(90000)) 'installation terminée sans rien demander'
-Check (Test-Path C:\Users\essai\AppData\Local\SkyDrop\skydrop.exe) 'installé quand même'
+$found = Get-ChildItem C:\Users\essai*\AppData\Local\SkyDrop\skydrop.exe -Force -ErrorAction SilentlyContinue
+"code de sortie $($p.ExitCode), trouvé : $found"
+Check ($found) 'installé quand même'
 
 '--- À la main, en anglais puis en français'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -57,4 +60,5 @@ foreach ($lang in 1033, 1036) {
   Start-Sleep 2; Shot "$lang-fin"
   Stop-Process -Id $p.Id -Force; Start-Sleep 1; Remove-App; Check (Until { (Rule).Count -eq 0 }) 'retiré'
 }
+if ($script:bad) { throw "$script:bad échec(s)" }
 'TOUT EST BON'
