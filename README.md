@@ -232,15 +232,13 @@ SkyDrop isn't signed with a paid certificate. Click **More info**, then **Run an
 </details>
 
 <details>
-<summary><b>Windows: the firewall asks for permission</b></summary>
+<summary><b>Windows: the firewall permission</b></summary>
 
 <br>
 
-Tick **Private networks**, then click **Allow access**. Without it, other devices can't reach the PC.
+At the end of the installation, SkyDrop asks to be allowed through the firewall, then Windows asks you to confirm. Say yes: without it, other devices can't reach the PC. Only devices on your own network are allowed, never the internet. Windows shows an unknown publisher, because SkyDrop isn't signed with a paid certificate.
 
-Also check that your network is set to **private**: Settings → Network & internet → your connection → Network profile type.
-
-If the window never appeared, or was refused: Windows Security → Firewall & network protection → Allow an app through firewall → SkyDrop → Private.
+If you said no, run the installer again: it asks once more. You need an administrator account on the PC.
 </details>
 
 <details>
