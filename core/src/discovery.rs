@@ -80,5 +80,5 @@ impl Discovery {
 /// Un nom venu du réseau est affiché : on le garde court et sans caractère de contrôle.
 pub fn clean_name(raw: &str) -> String {
     let s: String = raw.chars().filter(|c| !c.is_control()).take(60).collect();
-    if s.trim().is_empty() { Lang::current().pick("Ordinateur", "Computer").into() } else { s.trim().to_owned() }
+    if s.trim().is_empty() { Lang::current().pick("Appareil", "Device").into() } else { s.trim().to_owned() }
 }

@@ -7,9 +7,16 @@ use unicode_normalization::UnicodeNormalization;
 pub enum Rules {
     Mac,
     Windows,
+    Android,
 }
 
-pub const LOCAL: Rules = if cfg!(windows) { Rules::Windows } else { Rules::Mac };
+pub const LOCAL: Rules = if cfg!(windows) {
+    Rules::Windows
+} else if cfg!(target_os = "android") {
+    Rules::Android
+} else {
+    Rules::Mac
+};
 
 /// Marge sous la limite de 255, pour pouvoir ajouter un numéro.
 const MAX_LEN: usize = 240;
@@ -24,15 +31,18 @@ pub fn safe_name(raw: &str, rules: Rules) -> Result<String> {
     // Windows verrait deux noms différents.
     let mut name: String = raw.nfc().collect();
 
-    if rules == Rules::Windows {
+    // Les mêmes caractères sont interdits dans les Téléchargements d'Android.
+    if rules != Rules::Mac {
         name = name
             .chars()
             .map(|c| match c {
                 '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*' => '_',
-                c if (c as u32) < 32 => '_',
+                c if c.is_ascii_control() => '_',
                 c => c,
             })
             .collect();
+    }
+    if rules == Rules::Windows {
         let kept = name.trim_end_matches([' ', '.']).len();
         if kept < name.len() {
             name.truncate(kept);
@@ -61,7 +71,7 @@ fn is_reserved(name: &str) -> bool {
 fn length(s: &str, rules: Rules) -> usize {
     match rules {
         Rules::Windows => s.encode_utf16().count(),
-        Rules::Mac => s.len(),
+        Rules::Mac | Rules::Android => s.len(),
     }
 }
 
@@ -77,7 +87,7 @@ fn shorten(name: String, rules: Rules) -> String {
     for c in stem.chars() {
         used += match rules {
             Rules::Windows => c.len_utf16(),
-            Rules::Mac => c.len_utf8(),
+            Rules::Mac | Rules::Android => c.len_utf8(),
         };
         if used > room {
             break;
@@ -119,7 +129,7 @@ mod tests {
     #[test]
     fn refuse_les_chemins_qui_sortent() {
         for bad in ["", ".", "..", "../x", "/etc/passwd", "a/b", "a\0b"] {
-            for rules in [Rules::Mac, Rules::Windows] {
+            for rules in [Rules::Mac, Rules::Windows, Rules::Android] {
                 assert!(safe_name(bad, rules).is_err(), "{bad:?}");
             }
         }
@@ -141,6 +151,8 @@ mod tests {
         assert_eq!(win("fin. . "), "fin_");
         assert_eq!(win("..."), "_");
         assert_eq!(safe_name("a:b?", Rules::Mac).unwrap(), "a:b?");
+        assert_eq!(safe_name("a:b?\u{7f}", Rules::Android).unwrap(), "a_b__");
+        assert_eq!(safe_name("CON", Rules::Android).unwrap(), "CON");
     }
 
     #[test]
@@ -151,7 +163,7 @@ mod tests {
 
     #[test]
     fn noms_trop_longs() {
-        for rules in [Rules::Mac, Rules::Windows] {
+        for rules in [Rules::Mac, Rules::Windows, Rules::Android] {
             let n = safe_name(&format!("{}.jpeg", "é🎈".repeat(200)), rules).unwrap();
             assert!(length(&n, rules) <= MAX_LEN && n.ends_with(".jpeg"));
         }

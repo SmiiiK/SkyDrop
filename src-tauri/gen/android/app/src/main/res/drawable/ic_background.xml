@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mêmes coordonnées que icon.png, décalées de 53 pour la marge qu'Android rogne. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="618" android:viewportHeight="618">
+    <path android:pathData="M0 0H618V618H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="309" android:startY="103" android:endX="309" android:endY="515"
+                android:startColor="#3D96EC" android:endColor="#74BFF9" />
+        </aapt:attr>
+    </path>
+    <group android:translateX="53" android:translateY="53">
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M-60 450A70 70 0 0 1 10 420A70 70 0 0 1 97 411A66 66 0 0 1 213 410A66 66 0 0 1 300 403A71 71 0 0 1 427 406A62 62 0 0 1 500 420A70 70 0 0 1 570 450V570H-60Z" />
+    </group>
+</vector>

@@ -22,6 +22,9 @@
 
   let note = $state<Note | null>(null);
   let card = $state<"hidden" | "open" | "copied" | "leaving" | "dropped">("hidden");
+  let width = $state(400);
+  /** Ce que l'écran a de plus que la scène, de chaque côté. */
+  const margin = $derived(Math.max(0, (width - 400) / 2));
   let sending = $state(false);
   let message = $state<{ text: string; error: boolean } | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -101,10 +104,10 @@
   }
 </script>
 
-<div class="scene">
+<div class="scene" bind:clientWidth={width}>
 <svg class="air" viewBox="0 0 400 540" aria-hidden="true">
-  <path bind:this={parts.out} d="M286 420C250 470 150 470 96 400C40 322 96 236 164 262C232 290 172 372 118 330C70 292 150 190 250 176C330 164 390 130 450 60" fill="none" />
-  <path bind:this={parts.in} d="M-50 96C40 40 220 60 300 128C368 190 316 268 246 238C190 212 236 140 292 178C330 208 290 290 200 262C190 258 190 250 200 240" fill="none" />
+  <path bind:this={parts.out} d="M286 420C250 470 150 470 96 400C40 322 96 236 164 262C232 290 172 372 118 330C70 292 150 190 250 176C330 164 390 130 {450 + margin} 60" fill="none" />
+  <path bind:this={parts.in} d="M{-50 - margin} 96C40 40 220 60 300 128C368 190 316 268 246 238C190 212 236 140 292 178C330 208 290 290 200 262C190 258 190 250 200 240" fill="none" />
   {#each { length: DOTS } as _, i (i)}
     <circle bind:this={parts.dots[i]} class="dot" r={2.3 - i * 0.08} />
   {/each}
@@ -121,7 +124,7 @@
 </svg>
 
 {#if note && card !== "hidden"}
-  <div class={["card", card]} style="left:{CARD.x}px;top:{CARD.y}px;width:{CARD.w}px;height:{CARD.h}px">
+  <div class={["card", card]} style="left:calc(50% + {CARD.x - 200}px);top:{CARD.y}px;width:{CARD.w}px;height:{CARD.h}px">
     <button class="text" onclick={copy} aria-label={txt.copyReceived}>
       <span class="title">{txt.textReceived}</span>
       <!-- Toujours les mêmes traits : le vrai texte peut être un mot de passe. -->
@@ -224,6 +227,21 @@
 
   .flap-right {
     fill: color-mix(in srgb, var(--paper-deep) calc(var(--fold) * 100%), var(--paper));
+  }
+
+  @supports not (color: color-mix(in srgb, red, red)) {
+    .right {
+      fill: var(--paper-shade);
+      stroke: var(--paper-shade);
+    }
+
+    .flap-left {
+      fill: var(--paper-fold);
+    }
+
+    .flap-right {
+      fill: var(--paper-deep);
+    }
   }
 
   .paper .lines path {
@@ -343,7 +361,8 @@
   .corner {
     position: absolute;
     z-index: 3;
-    right: 20px;
+    /* Là d'où part l'avion en papier, même si l'écran est plus large. */
+    right: max(20px, calc(50% - 180px));
     bottom: 20px;
     display: flex;
     align-items: center;

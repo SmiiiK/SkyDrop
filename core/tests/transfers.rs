@@ -1,7 +1,8 @@
 mod common;
 use common::*;
-use skydrop_core::{Error, Phase};
+use skydrop_core::{Error, Lent, Phase, Source};
 use std::fs;
+use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, SystemTime};
 
@@ -51,14 +52,15 @@ async fn dossiers_et_plusieurs_elements() {
     a.file("Projet/a.txt", b"deux");
     a.file("Projet/.DS_Store", b"x");
     fs::create_dir(a.dir.path().join("Projet/vide")).unwrap();
-    #[cfg(unix)]
+    // Le stockage d'Android ne connaît pas les raccourcis.
+    #[cfg(target_os = "macos")]
     std::os::unix::fs::symlink("/etc/passwd", a.dir.path().join("Projet/lien")).unwrap();
     let paths = vec![a.dir.path().join("Projet"), a.file("1/même.txt", b"1"), a.file("2/même.txt", b"2")];
     a.send(paths);
     let (s, r) = tokio::join!(a.finished(), b.finished());
     assert_eq!((s.phase, r.phase), (Phase::Done, Phase::Done), "{s:?}");
     assert_eq!((r.items, r.label.as_str()), (3, "3 éléments"));
-    assert_eq!(s.skipped, cfg!(unix) as u32);
+    assert_eq!(s.skipped, cfg!(target_os = "macos") as u32);
     assert_eq!(b.received(), ["Projet", "même (1).txt", "même.txt"]);
     let p = b.downloads().join("Projet");
     assert_eq!(list(&p), ["a.txt", "sous dossier", "vide"]);
@@ -276,4 +278,32 @@ async fn annuler_un_envoi_en_attente() {
     assert!(t.id == second && t.cancelled);
     b.finished().await;
     assert_eq!(b.received(), ["1.bin"]);
+}
+
+/// Android ne donne pas de chemin, seulement de quoi ouvrir le fichier, autant
+/// de fois qu'il le faut : une reprise doit marcher aussi.
+#[tokio::test(flavor = "multi_thread")]
+async fn un_fichier_prete_par_le_systeme_reprend_aussi() {
+    let (mut a, mut b) = couple().await;
+    let data = noise(20 * 1024 * 1024);
+    let path = a.file("1234", &data);
+    let opened = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let count = opened.clone();
+    let open = Arc::new(move || {
+        count.fetch_add(1, SeqCst);
+        std::fs::File::open(&path)
+    });
+    let wire = cable(b.addr()).await;
+    wire.after.store(5 * 1024 * 1024, SeqCst);
+    wire.fault.store(CUT, SeqCst);
+    a.engine.force_route(Some(wire.addr));
+    let lent = Lent { id: "content://photos/1234".into(), name: "Été.jpg".into(), open };
+    a.engine.send_sources(None, vec![Source::Lent(lent)]).unwrap();
+    a.until(|t| t.phase == Phase::Waiting).await;
+    wire.fault.store(0, SeqCst);
+    let sent = a.finished().await;
+    assert_eq!((sent.phase, sent.label.as_str()), (Phase::Done, "Été.jpg"));
+    b.finished().await;
+    assert_eq!(std::fs::read(b.downloads().join("Été.jpg")).unwrap(), data);
+    assert!(opened.load(SeqCst) >= 3, "une fois pour l'inventaire, puis une par connexion");
 }

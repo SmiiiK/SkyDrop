@@ -1,6 +1,7 @@
 //! Barre des menus (Mac) ou zone près de l'horloge (Windows).
 
-use crate::{App, is_visible, set_visible};
+use crate::App;
+use crate::desktop::{is_visible, set_visible, window};
 use skydrop_core::Lang;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -66,7 +67,7 @@ pub fn build(app: &tauri::App) -> tauri::Result<()> {
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 let app = tray.app_handle();
-                let front = crate::window(app).is_some_and(|w| w.is_focused().unwrap_or(false));
+                let front = window(app).is_some_and(|w| w.is_focused().unwrap_or(false));
                 set_visible(app, !(is_visible(app) && front));
             }
         })

@@ -5,6 +5,8 @@
 // moment. Rien ici n'influence le transfert : la scène ne fait que le suivre.
 
 export type Parts = {
+  /** Le dessin entier : 400 de large au milieu, et du ciel autour s'il y en a. */
+  air: SVGSVGElement;
   plane: SVGGElement;
   body: SVGGElement;
   rope: SVGLineElement;
@@ -61,6 +63,30 @@ export class Stage {
   private outcome: "done" | "failed" | null = null;
   private busy = false;
 
+  /** Ce que l'écran a de plus que la scène, de chaque côté. */
+  private get margin() {
+    const app = this.parts.air.closest<HTMLElement>("#app.fit");
+    return Math.max(0, ((app ?? this.parts.air).clientWidth - WIDTH) / 2);
+  }
+
+  /** Juste hors de l'écran, à gauche et à droite. */
+  private get west() {
+    return -90 - this.margin;
+  }
+
+  private get east() {
+    return WIDTH + 90 + this.margin;
+  }
+
+  /** Plus l'écran est large, plus la traversée dure. */
+  private get far() {
+    return 1 + this.margin / 500;
+  }
+
+  private get hidden() {
+    return this.plane.x < this.west + 30 || this.plane.x > this.east - 30;
+  }
+
   constructor(
     private parts: Parts,
     private reduced: () => boolean,
@@ -68,11 +94,20 @@ export class Stage {
     private settled: () => void,
   ) {
     document.addEventListener("visibilitychange", this.wake);
+    this.sizes.observe(parts.air);
     this.draw();
   }
 
+  /** Écran tourné ou agrandi : l'avion garé dehors doit le rester. */
+  private sizes = new ResizeObserver(() => {
+    if (this.scene || (this.plane.x > -90 && this.plane.x < WIDTH + 90)) return;
+    this.put(this.west, 130);
+    this.draw();
+  });
+
   destroy() {
     cancelAnimationFrame(this.frame);
+    this.sizes.disconnect();
     document.removeEventListener("visibilitychange", this.wake);
   }
 
@@ -126,8 +161,8 @@ export class Stage {
     this.clearParcel();
     this.landed(false);
     if (this.reduced()) return this.put(PICKUP, 190);
-    if (this.plane.x < -60 || this.plane.x > WIDTH + 60) this.put(-90, 130);
-    yield* this.fly({ x: PICKUP + 20, y: 190 }, 0.9, out);
+    if (this.hidden) this.put(this.west, 130);
+    yield* this.fly({ x: PICKUP + 20, y: 190 }, 0.9 * this.far, out);
     const y = this.plane.y;
     for (let t = 0; ; ) {
       t += yield;
@@ -144,10 +179,10 @@ export class Stage {
   }
 
   private *leave(): Scene {
-    if (this.reduced()) return this.put(-90, 130);
-    if (this.plane.x < -60) return;
+    if (this.reduced()) return this.put(this.west, 130);
+    if (this.plane.x < this.west + 30) return;
     yield* this.turn(-1, 0.35);
-    yield* this.fly({ x: -90, y: 120 }, 0.6, into);
+    yield* this.fly({ x: this.west, y: 120 }, 0.6 * this.far, into);
     this.plane.face = 1;
   }
 
@@ -166,9 +201,9 @@ export class Stage {
         this.parcel.angle = Math.sin(Math.PI * t) * -8;
       });
       // L'avion descend le chercher.
-      if (this.plane.x < -60 || this.plane.x > WIDTH + 60) this.put(-90, 200);
+      if (this.hidden) this.put(this.west, 200);
       const over = this.aboveParcel(pick);
-      yield* this.together(this.fly(over, 0.55, soft), this.bounce(5));
+      yield* this.together(this.fly(over, 0.55 * this.far, soft), this.bounce(5));
       this.hang();
     }
     const from = { x: PICKUP, y: 205 };
@@ -177,9 +212,9 @@ export class Stage {
     yield* this.follow(from, to);
     this.hideRoute();
     if (this.outcome === "done") {
-      if (!this.reduced()) yield* this.fly({ x: WIDTH + 90, y: 118 }, 0.8, into);
+      if (!this.reduced()) yield* this.fly({ x: this.east, y: 118 }, 0.8 * this.far, into);
       this.clearParcel();
-      this.put(-90, 130);
+      this.put(this.west, 130);
     } else {
       yield* this.bringBack();
     }
@@ -188,13 +223,13 @@ export class Stage {
 
   private *receive(): Scene {
     this.clearParcel();
-    this.resetParcel({ x: -90, y: 0 });
+    this.resetParcel({ x: this.west, y: 0 });
     this.parcel.scale = 1;
     const from = { x: 44, y: 128 };
     const to = { x: 200, y: 158 };
-    this.put(-90, 110);
+    this.put(this.west, 110);
     this.hang();
-    if (!this.reduced()) yield* this.fly(from, 0.7, out);
+    if (!this.reduced()) yield* this.fly(from, 0.7 * this.far, out);
     yield* this.follow(from, to);
     this.hideRoute();
     if (this.outcome === "done") {
@@ -202,12 +237,12 @@ export class Stage {
       this.landed(true);
     } else if (!this.reduced()) {
       yield* this.turn(-1, 0.5);
-      yield* this.fly({ x: -90, y: 110 }, 0.7, into);
+      yield* this.fly({ x: this.west, y: 110 }, 0.7 * this.far, into);
       this.clearParcel();
       this.plane.face = 1;
     } else {
       this.clearParcel();
-      this.put(-90, 130);
+      this.put(this.west, 130);
     }
     this.end();
   }
@@ -243,7 +278,7 @@ export class Stage {
     if (this.reduced()) {
       this.hung = false;
       Object.assign(p, { x: 200, y: GROUND, angle: 0, scale: 1 });
-      return this.put(-90, 130);
+      return this.put(this.west, 130);
     }
     const start = this.parcelSpot();
     this.hung = false;
@@ -269,8 +304,8 @@ export class Stage {
       Object.assign(p, { x: 200, y: GROUND, angle: 0 });
       yield* this.together(this.bounce(9), this.fold());
     }.bind(this)();
-    yield* this.together(fall, this.fly({ x: WIDTH + 90, y: 96 }, 1.1, into));
-    this.put(-90, 130);
+    yield* this.together(fall, this.fly({ x: this.east, y: 96 }, 1.1 * this.far, into));
+    this.put(this.west, 130);
   }
 
   /** Les rabats s'ouvrent, les fichiers s'envolent, le carton s'efface. */
@@ -320,7 +355,7 @@ export class Stage {
   private *bringBack(): Scene {
     if (this.reduced()) {
       this.clearParcel();
-      return this.put(-90, 130);
+      return this.put(this.west, 130);
     }
     yield* this.turn(-1, 0.5);
     const distance = Math.abs(this.plane.x - PICKUP);
@@ -328,7 +363,7 @@ export class Stage {
     this.hung = false;
     Object.assign(this.parcel, { x: PICKUP, y: GROUND, angle: 0 });
     const gone = function* (this: Stage): Scene {
-      yield* this.fly({ x: -90, y: 170 }, 0.75, into);
+      yield* this.fly({ x: this.west, y: 170 }, 0.75 * this.far, into);
       this.plane.face = 1;
     }.bind(this)();
     yield* this.together(gone, this.bounce(4));

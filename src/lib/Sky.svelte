@@ -15,21 +15,27 @@
 </script>
 
 <div class="sky" aria-hidden="true">
-  <svg class="stars" viewBox="0 0 400 540" preserveAspectRatio="xMidYMin">
-    {#each stars as s, i (i)}
-      <circle cx={s.x} cy={s.y} r={s.r} fill="#fff" opacity={0.45 + (i % 4) * 0.17} />
-    {/each}
-    <path d="M336 52a25 25 0 1 0 22 37a21 21 0 0 1 -22 -37z" fill="#fdf3d2" />
+  <svg class="stars">
+    <!-- Le même carré de ciel, répété si l'écran est plus large. -->
+    <pattern id="stars" width="400" height="360" patternUnits="userSpaceOnUse">
+      {#each stars as s, i (i)}
+        <circle cx={s.x} cy={s.y} r={s.r} fill="#fff" opacity={0.45 + (i % 4) * 0.17} />
+      {/each}
+    </pattern>
+    <rect width="100%" height="360" fill="url(#stars)" />
   </svg>
-  <svg class="sun" viewBox="0 0 400 540" preserveAspectRatio="xMidYMin">
-    <circle cx="334" cy="72" r="46" fill="#fff" opacity="0.35" />
-    <circle cx="334" cy="72" r="27" fill="#fff3c9" />
+  <svg class="light stars" viewBox="0 0 120 120">
+    <path d="M62 40a25 25 0 1 0 22 37a21 21 0 0 1 -22 -37z" fill="#fdf3d2" />
+  </svg>
+  <svg class="light sun" viewBox="0 0 120 120">
+    <circle cx="60" cy="60" r="46" fill="#fff" opacity="0.35" />
+    <circle cx="60" cy="60" r="27" fill="#fff3c9" />
   </svg>
   {#each clouds as c, i (i)}
     <svg
       class="cloud"
       viewBox="0 -6 120 60"
-      style="left:{c.x}px;top:{c.y}px;width:{c.w}px;--a:{c.a};animation-duration:{c.s}s;animation-delay:{c.d}s"
+      style="left:{c.x / 4}%;top:{c.y}px;width:{c.w}px;--a:{c.a};animation-duration:{c.s}s;animation-delay:{c.d}s"
     >
       <path d="M26 52a20 20 0 0 1 -2 -40a4 4 0 0 0 4 -2a27 27 0 0 1 48 4a4 4 0 0 0 5 2a18 18 0 0 1 14 36z" fill="var(--cloud)" />
     </svg>
@@ -56,6 +62,13 @@
     height: 100%;
   }
 
+  /* Le soleil et la lune, toujours à la même distance du bord droit. */
+  .light {
+    inset: 12px 6px auto auto;
+    width: 120px;
+    height: 120px;
+  }
+
   .stars {
     opacity: var(--night);
   }
@@ -74,9 +87,18 @@
   .hills {
     position: absolute;
     left: 0;
-    bottom: 0;
+    bottom: var(--bottom, 0px);
     width: 100%;
     height: 160px;
+  }
+
+  /* La colline continue derrière la barre de navigation du téléphone. */
+  .sky::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: calc(var(--bottom, 0px) + 1px);
+    background: var(--hill-near);
   }
 
   @keyframes drift {

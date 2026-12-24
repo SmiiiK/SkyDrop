@@ -7,8 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri",
     "app": "tauri dev",
-    "app:build": "tauri build"
+    "app:build": "tauri build",
+    "android": "tauri android build --apk --target aarch64 armv7"
   },
   "devDependencies": {
     "@sveltejs/ts-content-mapper": "^0.2.2",

@@ -26,7 +26,7 @@ pub(super) struct Phone {
     pub(super) note: Option<(u64, String)>,
     pub(super) last: Option<Transfer>,
     /// De quoi reproposer le dernier colis, si le téléchargement a été refusé.
-    again: Option<(Instant, Vec<PathBuf>)>,
+    again: Option<(Instant, Vec<Source>)>,
     /// Comment s'est fini son dernier envoi. Si la réponse s'est perdue, la page
     /// la redemande au lieu de tout renvoyer.
     outcome: Option<(String, Result<Spot>)>,
@@ -199,9 +199,9 @@ impl Engine {
         if !self.is_online(&device.id) {
             return Err(Error::PageClosed(device.name.clone()));
         }
-        let paths = job.paths.clone();
+        let sources = job.sources.clone();
         let parcel = tokio::select! {
-            r = spawn_blocking(move || outbox::pack(&paths)) => r.map_err(|_| Error::Protocol)??,
+            r = spawn_blocking(move || outbox::pack(&sources)) => r.map_err(|_| Error::Protocol)??,
             _ = cancelled(&mut cancel) => return Err(Error::Cancelled),
         };
         (t.total, t.skipped) = (parcel.offer.bytes, parcel.skipped);
@@ -228,7 +228,7 @@ impl Engine {
             let mut s = lock(&self.0.state);
             s.shelf = None;
             if result.is_ok() && let Some(p) = s.phones.get_mut(&device.id) {
-                p.again = Some((Instant::now(), std::mem::take(&mut job.paths)));
+                p.again = Some((Instant::now(), std::mem::take(&mut job.sources)));
             }
         }
         result
@@ -325,13 +325,13 @@ impl Engine {
 
     /// Repropose le dernier colis, par exemple si le téléchargement a été refusé.
     pub(super) fn offer_again(&self, d: &Device) -> Result<()> {
-        let paths = {
+        let sources = {
             let mut s = lock(&self.0.state);
             self.check_idle(&s)?;
             let kept = s.phones.get_mut(&d.id).and_then(|p| p.again.take());
             kept.filter(|(at, _)| at.elapsed() < PATIENCE).map(|k| k.1).ok_or(Error::Nothing)?
         };
-        self.queue(d.clone(), paths);
+        self.queue(d.clone(), sources);
         Ok(())
     }
 

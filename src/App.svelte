@@ -2,13 +2,14 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { onMount, tick } from "svelte";
-  import { api, type Snapshot } from "./lib/api";
+  import { android, api, type Shared, type Snapshot } from "./lib/api";
   import Desk from "./lib/Desk.svelte";
   import Pairing from "./lib/Pairing.svelte";
   import Sky from "./lib/Sky.svelte";
   import type { Note, Transfer } from "./lib/transfer";
 
   let snap = $state<Snapshot | null>(null);
+  let shared = $state<Shared | null>(null);
   let desk = $state<Desk>();
 
   onMount(() => {
@@ -18,6 +19,7 @@
       listen<Snapshot>("state", (e) => (snap = e.payload)),
       listen<Transfer>("transfer", (e) => desk?.update(e.payload)),
       listen<Note>("note", (e) => desk?.receive(e.payload)),
+      listen<Shared>("shared", (e) => (shared = e.payload)),
       getCurrentWebview().onDragDropEvent(({ payload: p }) => {
         if (p.type === "leave") return desk?.drag(null);
         const at = p.position.toLogical(devicePixelRatio);
@@ -28,6 +30,7 @@
     // Ce qui était déjà en cours avant que cette page soit prête.
     (async () => {
       snap = await api.snapshot();
+      shared = await api.shared();
       await tick();
       for (const t of await api.transfers()) desk?.update(t);
       const note = await api.note();
@@ -41,6 +44,7 @@
       desk?.paste();
     };
     document.addEventListener("keydown", paste);
+    if (android) window.skydropBack = () => desk?.back() ?? false;
     return () => {
       document.removeEventListener("visibilitychange", pause);
       document.removeEventListener("keydown", paste);
@@ -49,13 +53,15 @@
   });
 </script>
 
-<div class="titlebar" data-tauri-drag-region></div>
+{#if !android}<div class="titlebar" data-tauri-drag-region></div>{/if}
 <Sky />
-{#if snap?.devices.length}
-  <Desk bind:this={desk} {snap} {api} />
-{:else if snap}
-  <Pairing {snap} {api} />
-{/if}
+<div class="safe">
+  {#if snap?.devices.length}
+    <Desk bind:this={desk} {snap} {api} bind:shared touch={android} />
+  {:else if snap}
+    <Pairing {snap} {api} />
+  {/if}
+</div>
 
 <style>
   .titlebar {

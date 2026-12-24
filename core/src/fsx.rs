@@ -19,6 +19,23 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Android ne sait pas refuser d'écraser. Pour un fichier, on réserve donc
+/// d'abord le nom ; un dossier, lui, ne peut pas en remplacer un qui a un contenu.
+#[cfg(any(target_os = "android", test))]
+pub fn rename_reserving(from: &Path, to: &Path) -> io::Result<()> {
+    if from.is_dir() {
+        if fs::symlink_metadata(to).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        return fs::rename(from, to);
+    }
+    fs::File::create_new(to)?;
+    fs::rename(from, to).inspect_err(|_| drop(fs::remove_file(to)))
+}
+
+#[cfg(target_os = "android")]
+pub use rename_reserving as rename_new;
+
 #[cfg(windows)]
 fn wide(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -117,7 +134,35 @@ fn sync_one(f: &fs::File) -> io::Result<()> {
     }
 }
 
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 fn sync_one(f: &fs::File) -> io::Result<()> {
     f.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserver_le_nom_n_ecrase_rien() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |n: &str| tmp.path().join(n);
+        fs::write(at("a"), "neuf").unwrap();
+        fs::write(at("b"), "ancien").unwrap();
+        let taken = |r: io::Result<()>| r.unwrap_err().kind() == io::ErrorKind::AlreadyExists;
+        assert!(taken(rename_reserving(&at("a"), &at("b"))));
+        assert_eq!(fs::read_to_string(at("b")).unwrap(), "ancien");
+        rename_reserving(&at("a"), &at("c")).unwrap();
+        assert_eq!(fs::read_to_string(at("c")).unwrap(), "neuf");
+        fs::create_dir(at("d")).unwrap();
+        fs::write(at("d").join("x"), "").unwrap();
+        fs::create_dir(at("e")).unwrap();
+        assert!(taken(rename_reserving(&at("d"), &at("e"))));
+        assert!(taken(rename_reserving(&at("d"), &at("b"))));
+        rename_reserving(&at("d"), &at("f")).unwrap();
+        assert!(at("f").join("x").exists());
+        // Un échec ne laisse pas de fichier vide derrière lui.
+        assert!(rename_reserving(&at("absent"), &at("g")).is_err());
+        assert!(!at("g").exists());
+    }
 }

@@ -16,6 +16,16 @@
   --accent: #c8452b;
   --on-accent: #ffffff;
   --online: #1f9d57;
+  /* Écrits en toutes lettres : d'anciens Android ne savent pas mélanger deux couleurs. */
+  --halo: rgb(31 157 87 / 0.25);
+  --dash: rgb(35 64 92 / 0.28);
+  --hover: rgb(35 64 92 / 0.07);
+  --hint: rgb(63 93 120 / 0.75);
+  --pick: rgb(169 214 247 / 0.38);
+  --track: rgb(29 68 51 / 0.18);
+  --veil: rgb(255 255 255 / 0.351);
+  --field: rgb(255 255 255 / 0.468);
+  --menu: rgb(249.72 252.6 254.52);
   --offline: #8b9bab;
   --trail: #ffffff;
   --rope: #7a5a3c;
@@ -49,6 +59,15 @@
     --accent: #ff9a7d;
     --on-accent: #2a1210;
     --online: #4fdc8f;
+    --halo: rgb(79 220 143 / 0.25);
+    --dash: rgb(238 243 255 / 0.28);
+    --hover: rgb(238 243 255 / 0.07);
+    --hint: rgb(188 201 234 / 0.75);
+    --pick: rgb(14 23 53 / 0.38);
+    --track: rgb(238 243 255 / 0.18);
+    --veil: rgb(20 30 66 / 0.36);
+    --field: rgb(20 30 66 / 0.48);
+    --menu: rgb(36.92 50.92 103.72);
     --offline: #8d9ac2;
     --trail: #dfe7ff;
     --rope: #cdb79f;
@@ -80,6 +99,24 @@ body {
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Écran tactile : pas de reflet gris au toucher, ni de zoom en touchant deux fois. */
+.mobile body {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* L'écran remonté par le clavier : la colline continue dessous. */
+.mobile #app {
+  position: relative;
+  box-shadow: 0 400px 0 var(--hill-near);
+}
+
+/* Ce que ni les barres du système ni l'encoche ne recouvrent. */
+.safe {
+  position: absolute;
+  inset: var(--top, 0px) var(--side, 0px) var(--bottom, 0px);
 }
 
 button,
@@ -137,5 +174,5 @@ button {
 
 .dot.online {
   background: var(--online);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--online) 25%, transparent);
+  box-shadow: 0 0 0 4px var(--halo);
 }

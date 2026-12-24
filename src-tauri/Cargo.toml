@@ -3,13 +3,25 @@ name = "skydrop"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+name = "skydrop_app"
+# Android charge l'app comme une bibliothèque ; ailleurs, main.rs la lance.
+crate-type = ["cdylib", "rlib"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+skydrop-core = { path = "../core" }
+tauri = { version = "2", features = [] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+serde_json = "1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3.6", default-features = false }
 keepawake = "0.6"
-skydrop-core = { path = "../core" }
 sys-locale = "0.3"
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"

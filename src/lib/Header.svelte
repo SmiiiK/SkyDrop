@@ -30,6 +30,21 @@
     padding: 0 40px;
   }
 
+  :global(.low) header {
+    inset: 12px auto auto 16px;
+    max-width: 250px;
+    text-align: left;
+  }
+
+  :global(.low) h1 {
+    justify-content: flex-start;
+    padding: 0 24px 0 4px;
+  }
+
+  :global(.low) p {
+    padding-left: 22px;
+  }
+
   .name {
     min-width: 0;
     overflow: hidden;

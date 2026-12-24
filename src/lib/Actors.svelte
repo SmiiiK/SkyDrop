@@ -10,6 +10,7 @@
   };
   let { items, onlanded, onsettled, ready }: Props = $props();
 
+  let air: SVGSVGElement;
   let plane: SVGGElement, body: SVGGElement, rope: SVGLineElement, parcel: SVGGElement;
   let chute: SVGGElement, route: SVGPathElement, trail: SVGPathElement;
   let inside: SVGGElement, flaps: SVGGElement, sheets: SVGGElement, sparks: SVGGElement;
@@ -17,7 +18,7 @@
   onMount(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const stage = new Stage(
-      { plane, body, rope, parcel, chute, route, trail, inside, flaps, sheets, sparks },
+      { air, plane, body, rope, parcel, chute, route, trail, inside, flaps, sheets, sparks },
       () => calm.matches,
       (yes) => onlanded(yes),
       () => onsettled(),
@@ -27,7 +28,7 @@
   });
 </script>
 
-<svg viewBox="0 0 {WIDTH} {HEIGHT}" aria-hidden="true">
+<svg bind:this={air} viewBox="0 0 {WIDTH} {HEIGHT}" aria-hidden="true">
   <path bind:this={route} class="route" />
   <path bind:this={trail} class="route" />
 

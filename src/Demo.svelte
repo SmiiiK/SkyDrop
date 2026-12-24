@@ -1,13 +1,16 @@
 <script lang="ts">
   // L'animation seule, avec de faux transferts. Absente de l'application.
-  import type { api as Api, Device, Snapshot } from "./lib/api";
+  import type { api as Api, Device, Shared, Snapshot } from "./lib/api";
   import Desk from "./lib/Desk.svelte";
   import { lang } from "./lib/lang";
   import Pairing from "./lib/Pairing.svelte";
   import Sky from "./lib/Sky.svelte";
   import type { Transfer } from "./lib/transfer";
 
+  let { touch = false }: { touch?: boolean } = $props();
+
   const en = lang === "en";
+  let shared = $state<Shared | null>(null);
   let desk = $state<Desk>();
   let refuse = false;
   let id = 0;
@@ -52,6 +55,10 @@
     },
     copyNote: nothing,
     dropNote: nothing,
+    pick: async () => run("send", 4),
+    shared: async () => null,
+    sendShared: async () => run("send", 4),
+    dropShared: nothing,
     reveal: async () => console.log("Téléchargements s'ouvre"),
   } satisfies typeof Api;
 
@@ -106,8 +113,18 @@
     if (current && current.phase === "active") desk?.update({ ...current, phase: "failed", error });
     current = null;
   }
+
+  // Pour les captures : tout se commande depuis la console.
+  // svelte-ignore state_referenced_locally
+  if (touch) Object.assign(window, { demo: { snap, run, share: (s: Shared) => (shared = s), text: () => desk?.receive({ id: ++id }) } });
 </script>
 
+{#if touch}
+  <Sky />
+  <div class="safe">
+    {#if snap.devices.length}<Desk bind:this={desk} {snap} {api} {touch} bind:shared />{:else}<Pairing {snap} {api} />{/if}
+  </div>
+{:else}
 <div class="page">
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="window" ondragover={(e) => dragging(e, "over")} ondragleave={(e) => dragging(e, "leave")} ondrop={(e) => dragging(e, "drop")}>
@@ -131,6 +148,7 @@
     <button class="pill" disabled={snap.full} onclick={() => (snap.devices.push(device(String(++id), `Appareil ${id}`, false, true)), count())}>Ajouter un appareil</button>
   </nav>
 </div>
+{/if}
 
 <style>
   .page {

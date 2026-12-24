@@ -18,7 +18,7 @@
     gap: 6px;
     padding: 0 16px;
     text-align: center;
-    border: 2px dashed color-mix(in srgb, var(--ink) 28%, transparent);
+    border: 2px dashed var(--dash);
     border-radius: 28px;
     transition:
       border-color 0.2s,
@@ -29,7 +29,7 @@
     justify-content: flex-end;
     padding-bottom: 26px;
     border-color: var(--accent);
-    background: color-mix(in srgb, var(--card) 45%, transparent);
+    background: var(--veil);
   }
 
   .zone > :global(strong) {

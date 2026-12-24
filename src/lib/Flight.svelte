@@ -19,8 +19,10 @@
     onbusy?: (yes: boolean) => void;
     /** Une feuille occupe le milieu : on ne dessine pas la zone dessous. */
     covered?: boolean;
+    /** Quelque chose demande une réponse : le dernier colis lui laisse la place. */
+    urgent?: boolean;
   };
-  let { covered = false, idle, take, oncancel, onreveal, onrefuse, onbusy }: Props = $props();
+  let { covered = false, urgent = false, idle, take, oncancel, onreveal, onrefuse, onbusy }: Props = $props();
 
   /** Un fichier envoyé plus vite que ça a droit à la version courte. */
   const SHORT = 1500;
@@ -45,6 +47,14 @@
   const live = $derived(shown !== null && !over(shown));
 
   $effect(() => onbusy?.(live || waiting.some((t) => !over(t))));
+
+  $effect(() => {
+    if (urgent && settled && shown && over(shown)) {
+      shown = null;
+      opening = false;
+      stage?.clear();
+    }
+  });
 
   export function drag(on: boolean, at?: { x: number; y: number }) {
     dragging = on;
@@ -199,7 +209,15 @@
   .middle {
     position: absolute;
     inset: 120px 28px 168px;
+    max-width: 440px;
+    margin: 0 auto;
     animation: appear 0.25s both;
+  }
+
+  :global(.low) .middle {
+    top: 30px;
+    bottom: 160px;
+    max-width: 380px;
   }
 
   @keyframes appear {
@@ -248,7 +266,7 @@
     margin-top: 4px;
     border-radius: 9px;
     overflow: hidden;
-    background: color-mix(in srgb, var(--on-hill) 18%, transparent);
+    background: var(--track);
   }
 
   .bar i {

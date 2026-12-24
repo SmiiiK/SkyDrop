@@ -25,7 +25,8 @@
     busy = true;
     error = "";
     try {
-      await api.pair(manual ? address : target!, digits);
+      // Certains claviers à chiffres n'ont que la virgule.
+      await api.pair(manual ? address.replaceAll(",", ".") : target!, digits);
     } catch (err) {
       error = String(err);
       code = "";
@@ -41,9 +42,15 @@
 </script>
 
 <main>
+  {#if !first}
+    <button class="back" onclick={() => api.pairing(false)}>
+      <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.500 2.500L4 6L7.500 9.500" /></svg>{txt.back}
+    </button>
+  {/if}
   <h1>{first ? txt.linkFirst : txt.linkAnother}</h1>
   <p>{txt.once}</p>
 
+  <div class="ways">
   <section>
     <h2>{txt.thisCode}</h2>
     {#if snap.code}
@@ -52,14 +59,14 @@
       <button class="pill" onclick={() => api.pairing(true)}>{txt.newCode}</button>
     {/if}
     <dl>
-      <dt>{txt.computer}</dt>
+      <dt>{txt.apps}</dt>
       <dd>
         {txt.typeIt}{#if manual && snap.addresses.length}<br /><small>{txt.ip} {snap.addresses.join(txt.or)}</small>{/if}
       </dd>
       {#if snap.web.length}
-        <dt>{txt.phone}</dt>
+        <dt>{txt.browser} <small>{txt.noInstall}</small></dt>
         <dd>
-          {txt.open} <b>{snap.web[0]}</b> {txt.inBrowser}
+          {txt.open} <b>{snap.web[0]}</b>
           {#if snap.web.length > 1}<br /><small>{txt.or.trim()} {snap.web.slice(1).join(txt.or)}</small>{/if}
         </dd>
       {/if}
@@ -69,7 +76,7 @@
   <section>
     <h2>{txt.otherCode}</h2>
     {#if manual}
-      <input class="ip" bind:value={address} placeholder={txt.ipExample} aria-label={txt.otherIp} />
+      <input class="ip" bind:value={address} inputmode="decimal" autocomplete="off" placeholder={txt.ipExample} aria-label={txt.otherIp} />
     {:else if snap.nearby.length > 1}
       <div class="list" role="radiogroup" aria-label={txt.found}>
         {#each snap.nearby as n (n.id)}
@@ -93,7 +100,7 @@
       {manual ? txt.searchAuto : txt.enterIp}
     </button>
   </section>
-  {#if !first}<button class="link" onclick={() => api.pairing(false)}>{txt.back}</button>{/if}
+  </div>
 </main>
 
 <style>
@@ -105,6 +112,52 @@
     flex-direction: column;
     gap: 12px;
     text-align: center;
+    max-width: 380px;
+    margin: 0 auto;
+  }
+
+  .back {
+    position: absolute;
+    top: -5px;
+    left: -10px;
+    padding: 9px 10px;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    font-weight: 600;
+  }
+
+  .back svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .ways {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Écran bas et large : les deux façons de faire côte à côte. */
+  :global(.low) main {
+    inset: 14px 20px auto;
+    max-width: 760px;
+  }
+
+  :global(.low) .ways {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  :global(.low) section {
+    flex: 1;
+    min-width: 0;
+    justify-content: center;
   }
 
   h1 {
@@ -114,6 +167,7 @@
 
   p {
     margin: -9px 8px 0;
+    text-wrap: balance;
     color: var(--ink-soft);
   }
 
@@ -142,20 +196,26 @@
   }
 
   dl {
-    margin: 2px 0 0;
-    display: grid;
-    grid-template-columns: auto auto;
-    justify-content: center;
-    gap: 5px 14px;
-    text-align: left;
+    align-self: stretch;
+    margin: 1px 0 0;
   }
 
   dt {
-    color: var(--ink-soft);
+    font-weight: 700;
+  }
+
+  dt small {
+    font-weight: 400;
   }
 
   dd {
     margin: 0;
+  }
+
+  dd + dt {
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid var(--line);
   }
 
   dd b,
@@ -203,18 +263,19 @@
     padding: 8px 14px;
     border: 1px solid var(--line);
     border-radius: 99px;
-    background: color-mix(in srgb, var(--card) 60%, transparent);
+    background: var(--field);
     text-align: center;
     user-select: text;
     -webkit-user-select: text;
   }
 
   input::placeholder {
-    color: color-mix(in srgb, var(--ink-soft) 75%, transparent);
+    color: var(--hint);
   }
 
   .ip {
     width: 250px;
+    max-width: 100%;
   }
 
   .code {

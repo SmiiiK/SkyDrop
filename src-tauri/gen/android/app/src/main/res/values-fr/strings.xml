@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfers">Transferts</string>
+    <string name="transferring">Transfert en cours</string>
+    <string name="outdated">Mise à jour nécessaire</string>
+    <string name="outdated_why">SkyDrop a besoin d’une version récente d’Android System WebView, la partie d’Android qui affiche son écran. Mets-la à jour dans le Play Store, puis rouvre SkyDrop.</string>
+    <string name="update">Mettre à jour</string>
+</resources>

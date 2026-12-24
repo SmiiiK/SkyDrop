@@ -21,3 +21,4 @@ pub use devices::MAX_DEVICES;
 pub use engine::{Assets, Config, DeviceView, Direction, Engine, Event, Events, Note, Phase, Snapshot, Transfer, Web, DEFAULT_PORT, WEB_PORT};
 pub use error::Error;
 pub use lang::Lang;
+pub use outbox::{Lent, Source};

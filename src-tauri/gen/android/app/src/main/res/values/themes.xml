@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.skydrop" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Le ciel est déjà là pendant que la page se charge. -->
+        <item name="android:windowBackground">@color/sky</item>
+    </style>
+</resources>

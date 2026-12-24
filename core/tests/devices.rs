@@ -256,3 +256,22 @@ async fn chaque_presence_est_independante() {
     assert_eq!(mac.engine.snapshot().devices.len(), 2);
     mac.online(true).await;
 }
+
+/// Android rend la main après un sommeil : la connexion gardée ne répond plus,
+/// et il ne faut pas attendre que le silence soit trop long pour s'en rendre compte.
+#[tokio::test(flavor = "multi_thread")]
+async fn au_reveil_la_liaison_est_renouee_tout_de_suite() {
+    let (a, b) = couple().await;
+    let wire = cable(b.addr()).await;
+    a.engine.force_route(Some(wire.addr));
+    a.engine.revive();
+    sleep(Duration::from_millis(700)).await;
+    a.online(true).await;
+    wire.fault.store(FREEZE, SeqCst);
+    a.engine.force_route(None);
+    let start = std::time::Instant::now();
+    a.engine.revive();
+    sleep(Duration::from_millis(50)).await;
+    a.online(true).await;
+    assert!(start.elapsed() < Duration::from_millis(1200), "{:?}", start.elapsed());
+}

@@ -56,9 +56,9 @@ impl Error {
             Error::NoText => l.pick("Rien à coller. Copie d'abord un texte.", "Nothing to paste. Copy some text first.").into(),
             Error::TextTooLong => l.pick("Ce texte est trop long. Envoie-le dans un fichier.", "This text is too long. Send it as a file.").into(),
             Error::BadCode => l.pick("Code incorrect.", "Wrong code.").into(),
-            Error::NoCode => l.pick("Aucun code actif sur l'autre ordinateur. Ouvre SkyDrop là-bas et affiche un nouveau code.", "No active code on the other computer. Open SkyDrop there and show a new code.").into(),
+            Error::NoCode => l.pick("Aucun code actif sur l'autre appareil. Ouvre SkyDrop là-bas et affiche un nouveau code.", "No active code on the other device. Open SkyDrop there and show a new code.").into(),
             Error::BadAddress => l.pick("Adresse invalide. Exemple : 192.168.1.20", "Invalid address. Example: 192.168.1.20").into(),
-            Error::Protocol => l.pick("Les deux ordinateurs ne se comprennent pas. Installe la même version de SkyDrop des deux côtés.", "The two computers don't understand each other. Install the same version of SkyDrop on both.").into(),
+            Error::Protocol => l.pick("Les deux appareils ne se comprennent pas. Installe la même version de SkyDrop des deux côtés.", "The two devices don't understand each other. Install the same version of SkyDrop on both.").into(),
         }
     }
 

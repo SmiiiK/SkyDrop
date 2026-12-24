@@ -11,7 +11,7 @@ mod imp {
         let handle = app.clone();
         let _ = app.notification().on_action(move |action| {
             if let Some(n) = action.notification() {
-                crate::notification_clicked(&handle, n.id() as u64);
+                crate::desktop::notification_clicked(&handle, n.id() as u64);
             }
         });
     }
@@ -47,7 +47,7 @@ mod imp {
             #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
             fn clicked(&self, _: &UNUserNotificationCenter, response: &UNNotificationResponse, done: &DynBlock<dyn Fn()>) {
                 if let Ok(id) = response.notification().request().identifier().to_string().parse() {
-                    crate::notification_clicked(self.ivars(), id);
+                    crate::desktop::notification_clicked(self.ivars(), id);
                 }
                 done.call(());
             }

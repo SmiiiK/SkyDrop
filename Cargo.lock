@@ -3580,6 +3580,8 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-user-notifications",
+ "serde",
+ "serde_json",
  "skydrop-core",
  "sys-locale",
  "tauri",

@@ -28,7 +28,7 @@
 </script>
 
 <main>
-  <h1>{txt.linkPhone}</h1>
+  <h1>{txt.linkBrowser}</h1>
   <p>{txt.typeCode}<br />{txt.onlyOnce}</p>
   <label class={{ focused, busy }}>
     {#each { length: 6 } as _, i (i)}
@@ -55,6 +55,10 @@
     position: absolute;
     inset: 90px 20px auto;
     text-align: center;
+  }
+
+  :global(.low) main {
+    top: 40px;
   }
 
   h1 {

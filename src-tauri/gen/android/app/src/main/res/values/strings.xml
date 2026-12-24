@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">SkyDrop</string>
+    <string name="transfers">Transfers</string>
+    <string name="transferring">Transfer in progress</string>
+    <string name="outdated">Update needed</string>
+    <string name="outdated_why">SkyDrop needs a recent version of Android System WebView, the part of Android that shows its screen. Update it in the Play Store, then open SkyDrop again.</string>
+    <string name="update">Update</string>
+</resources>

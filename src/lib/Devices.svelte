@@ -27,6 +27,8 @@
     if (locked) close();
   });
 
+  export const isOpen = () => open;
+
   export function close() {
     open = false;
     leaving = null;
@@ -139,6 +141,19 @@
     border-radius: 16px;
   }
 
+  :global(.low) .opener {
+    top: 8px;
+    left: 8px;
+    width: 250px;
+    transform: none;
+  }
+
+  :global(.low) .menu {
+    top: 64px;
+    left: 12px;
+    margin-left: 0;
+  }
+
   .chevron {
     flex: none;
     width: 13px;
@@ -178,7 +193,7 @@
     margin-left: -140px;
     padding: 7px;
     border-radius: 20px;
-    background: color-mix(in srgb, var(--sky-mid) 12%, var(--sheet));
+    background: var(--menu);
     box-shadow: 0 12px 34px rgb(15 35 70 / 0.26);
     animation: drop 0.13s ease-out both;
   }
@@ -200,11 +215,11 @@
 
   .row:hover,
   .add:hover {
-    background: color-mix(in srgb, var(--ink) 7%, transparent);
+    background: var(--hover);
   }
 
   .row.on {
-    background: color-mix(in srgb, var(--sky-top) 38%, transparent);
+    background: var(--pick);
   }
 
   .pick {
@@ -279,6 +294,36 @@
   .row:has(.cross:focus-visible) .tick,
   .row:has(.cross:focus-visible) small {
     visibility: hidden;
+  }
+
+  /* Au doigt, rien ne se révèle au survol : tout est visible d'emblée. */
+  @media (hover: none) {
+    .row:hover,
+    .add:hover {
+      background: none;
+    }
+
+    .row.on {
+      background: var(--pick);
+    }
+
+    .pick {
+      padding-right: 42px;
+    }
+
+    .cross {
+      opacity: 0.75;
+    }
+
+    .row:hover .tick,
+    .row:hover small {
+      visibility: visible;
+    }
+
+    .chevron.quiet {
+      margin-right: 0;
+      opacity: 0.7;
+    }
   }
 
   .leaving {

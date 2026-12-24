@@ -11,7 +11,7 @@ use crate::error::{Error, Result, spoken};
 use crate::identity::{Fingerprint, Identity, fingerprint};
 use crate::inbox::{self, Inbox, Incoming, KEEP};
 use crate::lang::Lang;
-use crate::outbox::{self, Parcel, Start};
+use crate::outbox::{self, Parcel, Source, Start};
 use crate::pairing::{CODE_LIFE, Channel, CodeSlot, Handshake};
 use crate::runway::{Hold, Runway};
 use crate::tls;
@@ -227,7 +227,7 @@ struct Parked {
 struct Job {
     device: Device,
     transfer: Transfer,
-    paths: Vec<PathBuf>,
+    sources: Vec<Source>,
     cancel: watch::Receiver<bool>,
 }
 
@@ -245,6 +245,8 @@ struct Inner {
     epoch: watch::Sender<u64>,
     /// Une adresse vient d'apparaître : inutile d'attendre pour réessayer.
     wake: watch::Sender<u64>,
+    /// L'app se réveille : ses connexions sont peut-être mortes sans le savoir.
+    revive: watch::Sender<u64>,
     /// Change dès qu'un téléphone a quelque chose de nouveau à afficher.
     pulse: watch::Sender<u64>,
     web_port: OnceLock<Option<u16>>,
@@ -309,6 +311,7 @@ impl Engine {
             next_id: AtomicU64::new(1),
             epoch: watch::Sender::new(0),
             wake: watch::Sender::new(0),
+            revive: watch::Sender::new(0),
             runway,
             pulse,
             web_port: OnceLock::new(),
@@ -364,6 +367,13 @@ impl Engine {
             .ok();
     }
 
+    /// À appeler quand le système nous rend la main après une longue pause :
+    /// renoue tout de suite, sans attendre que les silences soient trop longs.
+    pub fn revive(&self) {
+        self.0.revive.send_modify(|n| *n += 1);
+        self.0.wake.send_modify(|n| *n += 1);
+    }
+
     pub fn stop(&self) {
         if let Some(d) = lock(&self.0.discovery).take() {
             d.stop();
@@ -396,6 +406,8 @@ impl Engine {
         let ips: Vec<_> = if_addrs::get_if_addrs()
             .unwrap_or_default()
             .into_iter()
+            // Sur un téléphone, l'adresse du réseau mobile ne sert à personne ici.
+            .filter(|i| !["rmnet", "v4-rmnet", "ccmni", "pdp", "clat", "tun", "ppp"].iter().any(|p| i.name.starts_with(p)))
             .filter_map(|i| match i.ip() {
                 IpAddr::V4(ip) if ip.is_private() => Some(ip.to_string()),
                 _ => None,
@@ -629,15 +641,19 @@ impl Engine {
     async fn presence_loop(self, id: String, token: u64) {
         let mut epoch = self.0.epoch.subscribe();
         let mut wake = self.0.wake.subscribe();
+        let mut revive = self.0.revive.subscribe();
         let mut pause = Duration::from_secs(2);
         loop {
             epoch.borrow_and_update();
             wake.borrow_and_update();
+            revive.borrow_and_update();
             if lock(&self.0.state).links.get(&id).is_none_or(|l| l.token != token) {
                 return;
             }
             let outcome = tokio::select! {
                 r = self.hold_presence(&id) => r,
+                // On rappelle aussitôt, sans se dire hors ligne pour autant.
+                _ = revive.changed() => continue,
                 // La liste a changé : on continue si cet appareil y est toujours.
                 _ = self.dropped(&id, token) => return,
             };
@@ -969,7 +985,11 @@ impl Engine {
 
     /// Envoie à l'appareil choisi, ou à `to`, qui devient alors l'appareil choisi.
     pub fn send(&self, to: Option<&str>, paths: Vec<PathBuf>) -> Result<u64> {
-        if paths.is_empty() {
+        self.send_sources(to, paths.into_iter().map(Source::Path).collect())
+    }
+
+    pub fn send_sources(&self, to: Option<&str>, sources: Vec<Source>) -> Result<u64> {
+        if sources.is_empty() {
             return Err(Error::Nothing);
         }
         if let Some(id) = to {
@@ -981,15 +1001,15 @@ impl Engine {
         if let Some(h) = self.0.runway.holder().filter(|h| h.device != device.id) {
             return Err(Error::Busy(h.name));
         }
-        Ok(self.queue(device, paths))
+        Ok(self.queue(device, sources))
     }
 
-    fn queue(&self, device: Device, paths: Vec<PathBuf>) -> u64 {
+    fn queue(&self, device: Device, sources: Vec<Source>) -> u64 {
         let (transfer, cancel) =
-            self.new_transfer(&device, Direction::Send, outbox::label(&paths), paths.len() as u32);
+            self.new_transfer(&device, Direction::Send, outbox::label(&sources), sources.len() as u32);
         let id = transfer.id;
         self.emit(&transfer);
-        let _ = self.0.jobs.send(Job { device, transfer, paths, cancel });
+        let _ = self.0.jobs.send(Job { device, transfer, sources, cancel });
         id
     }
 
@@ -1011,9 +1031,9 @@ impl Engine {
         t.phase = Phase::Preparing;
         self.emit(t);
         let mut cancel = job.cancel.clone();
-        let paths = std::mem::take(&mut job.paths);
+        let sources = std::mem::take(&mut job.sources);
         let parcel = tokio::select! {
-            r = spawn_blocking(move || outbox::pack(&paths)) => r.map_err(|_| Error::Protocol)??,
+            r = spawn_blocking(move || outbox::pack(&sources)) => r.map_err(|_| Error::Protocol)??,
             _ = cancelled(&mut cancel) => return Err(Error::Cancelled),
         };
         t.total = parcel.offer.bytes;

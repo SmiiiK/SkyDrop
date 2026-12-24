@@ -1,10 +1,11 @@
 <script lang="ts">
-  // La page du téléphone. Elle appartient à un seul ordinateur : celui qui la sert.
+  // La page pour navigateur. Elle appartient à un seul appareil : celui qui la sert.
   import { txt } from "./lib/lang";
   import { onMount, tick } from "svelte";
   import Flight from "./lib/Flight.svelte";
   import Header from "./lib/Header.svelte";
   import Mail from "./lib/Mail.svelte";
+  import Plus from "./lib/Plus.svelte";
   import PhoneCode from "./lib/PhoneCode.svelte";
   import { Refusal, remote, type View } from "./lib/remote";
   import Sky from "./lib/Sky.svelte";
@@ -20,6 +21,8 @@
   let picker = $state<HTMLInputElement>();
   let covered = $state(false);
   let flying = $state(false);
+  /** Une souris : on clique, ou on glisse ses fichiers. */
+  const mouse = matchMedia("(hover: hover) and (pointer: fine)").matches;
   let notice = $state("");
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -139,9 +142,44 @@
 
   // ---- Fichiers ---------------------------------------------------------------
 
-  async function send() {
+  const free = () => paired === true && online && view !== null && !view.busy && !sending && !flying && !taking;
+
+  let over = false;
+  let overTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function hover(on: boolean) {
+    clearTimeout(overTimer);
+    // Tant qu'on survole, le navigateur le répète sans arrêt. Le silence veut
+    // dire qu'on est reparti : bien plus sûr que d'attendre qu'il le dise.
+    if (on) overTimer = setTimeout(() => hover(false), 700);
+    if (on !== over) flight?.drag((over = on));
+  }
+
+  /** Sans ça, un fichier lâché ici remplacerait la page. */
+  function drag(e: DragEvent) {
+    e.preventDefault();
+    if (e.type !== "drop") return hover(free());
+    clearTimeout(overTimer);
+    over = false;
+    const all = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === "file");
+    const files = all.filter((i) => !i.webkitGetAsEntry()?.isDirectory).map((i) => i.getAsFile());
+    if (!free() || !all.length) return flight?.drag(false);
+    // Un navigateur ne sait pas envoyer un dossier entier.
+    if (!files.length) return flight?.drag(false), say(txt.noFolder);
+    const app = document.getElementById("app")!;
+    const z = app.getBoundingClientRect().width / app.offsetWidth;
+    // La scène fait 400 sur 540, posée en bas et au milieu.
+    flight?.drag(false, { x: e.clientX / z - (app.offsetWidth - 400) / 2, y: e.clientY / z - (app.offsetHeight - 540) });
+    send(files.filter((f) => f !== null));
+  }
+
+  function picked() {
     const files = [...(picker?.files ?? [])];
     if (picker) picker.value = "";
+    send(files);
+  }
+
+  async function send(files: File[]) {
     if (!files.length || sending) return;
     saved = false;
     const mine = (sending = { id: null as number | null });
@@ -250,24 +288,29 @@
   const status = $derived(!online ? txt.offline : view?.busy ? txt.busyWith(view.busy) : txt.connected);
 </script>
 
+<svelte:window ondragenter={drag} ondragover={drag} ondrop={drag} />
+
 <div class="page">
   <Sky />
+  <div class="safe">
   {#if paired === false}
     <PhoneCode onpaired={() => ((paired = null), listenLoop())} />
   {:else if paired && view}
     <Header name={view.computer} {status} {online} />
     <Flight
       bind:this={flight}
-      take={txt.tapToSave}
+      take={mouse ? txt.clickToSave : txt.tapToSave}
       oncancel={(id) => attempt(remote.stop(id))}
       onreveal={take}
       onrefuse={refuse}
       onbusy={(yes) => (flying = yes)}
       {covered}
     >
-      {#snippet idle()}
-        <Zone>
-          {#if taking}
+      {#snippet idle({ dragging }: { dragging: boolean })}
+        <Zone {dragging}>
+          {#if dragging}
+            <strong>{txt.release}</strong>
+          {:else if taking}
             <strong>{taking.active ? txt.saving(percent) : txt.accept}</strong>
             <span>{txt.inDownloads}</span>
           {:else if !online}
@@ -277,11 +320,7 @@
             <strong>{txt.moment}</strong>
             <span>{txt.soon}<br />{txt.soonEnd}</span>
           {:else}
-            <button class="touch" onclick={() => picker?.click()}>
-              <span class="plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V19M5 12H19" /></svg></span>
-              <strong>{txt.tapToSend}</strong>
-              <span>{txt.whatToSend}</span>
-            </button>
+            <Plus label={mouse ? txt.clickToSend : txt.tapToSend} hint={mouse ? txt.orDrop : txt.whatToSend} onclick={() => picker?.click()} />
             {#if saved}
               <button class="link again" onclick={() => ((saved = false), attempt(remote.again()))}>{txt.notReceived}</button>
             {/if}
@@ -297,13 +336,13 @@
       ondiscard={(id) => remote.dropText(id).catch(() => {})}
       onshown={(yes) => (covered = yes)}
     />
-    <input bind:this={picker} type="file" multiple hidden onchange={send} />
+    <input bind:this={picker} type="file" multiple hidden onchange={picked} />
   {/if}
   {#if notice}<p class="notice" role="alert">{notice}</p>{/if}
+  </div>
 </div>
 
 <style>
-  /* Tenu à l'horizontale, l'écran est trop bas : on peut faire défiler. */
   :global(html),
   :global(body),
   :global(#app) {
@@ -330,47 +369,16 @@
     overflow: hidden;
   }
 
-  .touch {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    border-radius: 28px;
+  /* Ordinateur, tablette ou téléphone à l'horizontale : tout tient à l'écran. */
+  :global(.fitted),
+  :global(.fitted body),
+  :global(.fitted #app) {
+    overflow: hidden;
   }
 
-  .touch strong {
-    font-size: 19px;
-  }
-
-  .touch > span:last-child {
-    color: var(--ink-soft);
-  }
-
-  .plus {
-    width: 66px;
-    height: 66px;
-    margin-bottom: 10px;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--accent);
-    transition: transform 0.12s;
-  }
-
-  .touch:active .plus {
-    transform: scale(0.93);
-  }
-
-  .plus svg {
-    width: 32px;
-    height: 32px;
-    fill: none;
-    stroke: var(--on-accent);
-    stroke-width: 2.2;
-    stroke-linecap: round;
+  :global(.fitted) .page {
+    height: 100%;
+    min-height: 0;
   }
 
   .again {

@@ -251,7 +251,7 @@ async fn du_telephone_vers_l_ordinateur() {
     phone.send_all("k1", &files).await;
     let t = mac.finished().await;
     assert_eq!((t.phase, t.direction, t.peer.as_str(), t.items), (Phase::Done, Direction::Receive, "iPhone", 4));
-    let name = if cfg!(windows) { ".._fin_.txt" } else { ".._fin?.txt" };
+    let name = if cfg!(target_os = "macos") { ".._fin?.txt" } else { ".._fin_.txt" };
     assert_eq!(mac.received(), [name, "IMG_1 (1).heic", "IMG_1.heic", "vide.txt"]);
     assert!(fs::read(mac.downloads().join("IMG_1.heic")).unwrap() == big);
     assert_eq!(t.paths.len(), 4);

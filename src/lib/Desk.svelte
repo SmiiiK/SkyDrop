@@ -2,15 +2,24 @@
   // La fenêtre de l'ordinateur, une fois au moins un appareil relié.
   import { txt } from "./lang";
   import { onMount } from "svelte";
-  import type { api as Api, Snapshot } from "./api";
+  import type { api as Api, Shared, Snapshot } from "./api";
   import Devices from "./Devices.svelte";
   import Flight from "./Flight.svelte";
   import Mail from "./Mail.svelte";
   import Pairing from "./Pairing.svelte";
+  import Plus from "./Plus.svelte";
   import type { Note, Transfer } from "./transfer";
   import Zone from "./Zone.svelte";
 
-  let { snap, api }: { snap: Snapshot; api: typeof Api } = $props();
+  type Props = {
+    snap: Snapshot;
+    api: typeof Api;
+    /** Au doigt, on choisit ses fichiers au lieu de les glisser. */
+    touch?: boolean;
+    /** Partagé depuis une autre app, et pas encore envoyé. */
+    shared?: Shared | null;
+  };
+  let { snap, api, touch = false, shared = $bindable(null) }: Props = $props();
 
   let flight = $state<Flight>();
   let mail = $state<Mail>();
@@ -41,6 +50,39 @@
 
   export function paste() {
     if (!pairing) mail?.send();
+  }
+
+  /** Bouton Retour d'Android : referme ce qui est ouvert, et dit s'il l'a fait. */
+  export function back() {
+    if (pairing) api.pairing(false);
+    else if (list?.isOpen()) list.close();
+    else if (asking) asking = null;
+    else if (shared) forget();
+    else return false;
+    return true;
+  }
+
+  // Un seul appareil : inutile de demander à qui. Ça part dès qu'il est là.
+  const alone = $derived(snap.devices.length === 1);
+  let refused = $state<Shared | null>(null);
+  $effect(() => {
+    if (shared && shared !== refused && alone && selected.online && !locked && !pairing) sendShared(selected.id);
+  });
+
+  // Ce qu'on vient de partager passe devant la liste.
+  $effect(() => {
+    if (shared) list?.close();
+  });
+
+  async function sendShared(to: string) {
+    const mine = shared;
+    refused = mine;
+    if ((await attempt(api.sendShared(to))) && shared === mine) shared = null;
+  }
+
+  function forget() {
+    shared = null;
+    api.dropShared();
   }
 
   type Point = { x: number; y: number };
@@ -74,7 +116,7 @@
     e.preventDefault();
     wrong = "";
     try {
-      await api.setAddress(selected.id, address);
+      await api.setAddress(selected.id, address.replaceAll(",", "."));
       asking = null;
     } catch (err) {
       wrong = String(err);
@@ -103,12 +145,30 @@
     onreveal={api.reveal}
     onbusy={(yes) => (flying = yes)}
     {covered}
+    urgent={shared !== null && !(alone && selected.online && shared !== refused)}
   >
     {#snippet idle({ dragging }: { dragging: boolean })}
       <Zone {dragging}>
-        {#if selected.refused}
+        {#if shared && !(alone && selected.refused)}
+          <strong class="what">{shared.name ?? (shared.text ? txt.sharedText : txt.items(shared.items))}</strong>
+          {#if alone && !selected.online}
+            <span>{txt.waitingFor(selected.name)}</span>
+          {:else}
+            <span>{txt.sendTo}</span>
+            <div class="targets">
+              {#each snap.devices as d (d.id)}
+                <button class="pill" disabled={!d.online} onclick={() => sendShared(d.id)}>
+                  <span class={["dot", { online: d.online }]}></span><span>{d.name}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <button class="link" onclick={forget}>{txt.cancel}</button>
+        {:else if selected.refused}
           <strong>{txt.forgotten(selected.name)}</strong>
           <button class="pill" onclick={() => api.pairing(true)}>{txt.linkAgain}</button>
+        {:else if selected.online && touch}
+          <Plus label={txt.tapToSend} hint={txt.whatToSend} onclick={() => attempt(api.pick())} />
         {:else if selected.online || dragging}
           <strong>{dragging ? txt.release : txt.dropHere}</strong>
           <span>{dragging ? "" : txt.dropHint}</span>
@@ -120,7 +180,7 @@
           {:else if asking === selected.id}
             <form onsubmit={saveAddress}>
               <!-- svelte-ignore a11y_autofocus -->
-              <input bind:value={address} placeholder="192.168.1.20" aria-label={txt.ipOf(selected.name)} autofocus />
+              <input bind:value={address} inputmode="decimal" autocomplete="off" placeholder="192.168.1.20" aria-label={txt.ipOf(selected.name)} autofocus />
               <button class="pill">OK</button>
             </form>
             {#if wrong}<span role="alert">{wrong}</span>{/if}
@@ -153,6 +213,41 @@
 <style>
   .away {
     visibility: hidden;
+  }
+
+  .what {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .targets {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 9px;
+    max-width: 100%;
+    margin-top: 6px;
+  }
+
+  .targets .pill {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    padding: 9px 16px;
+  }
+
+  .targets .pill:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .targets span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .address {

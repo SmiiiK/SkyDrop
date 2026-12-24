@@ -1,4 +1,4 @@
-// Le téléphone parle à l'ordinateur : une page ne peut que demander.
+// Le navigateur parle à l'app qui sert la page : une page ne peut que demander.
 import { lang, txt } from "./lang";
 import type { Transfer } from "./transfer";
 
@@ -99,5 +99,6 @@ export function kind(): string {
   // Un iPad se fait passer pour un Mac, mais aucun Mac n'a d'écran tactile.
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
   if (/Android/.test(ua)) return /Mobile/.test(ua) ? "Android" : txt.tablet;
-  return txt.browser;
+  const system = /Windows/.test(ua) ? "Windows" : /Macintosh/.test(ua) ? "Mac" : /CrOS/.test(ua) ? "Chromebook" : /Linux/.test(ua) ? "Linux" : null;
+  return system ? txt.browserOn(system) : txt.browser;
 }
